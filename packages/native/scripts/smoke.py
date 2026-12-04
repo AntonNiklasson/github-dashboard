@@ -20,8 +20,15 @@ t.XTestFakeButtonEvent.argtypes=[c.c_void_p,c.c_uint,c.c_int,c.c_ulong]
 d=x.XOpenDisplay(None)
 assert d, 'DISPLAY must point to a running X server'
 root=x.XDefaultRootWindow(d)
-tree=subprocess.check_output(['xwininfo','-root','-tree'],text=True)
-window=int(re.search(r'(0x[0-9a-f]+) "GitHub Dashboard',tree).group(1),16)
+for attempt in range(100):
+    tree=subprocess.check_output(['xwininfo','-root','-tree'],text=True)
+    match=re.search(r'(0x[0-9a-f]+) "GitHub Dashboard',tree)
+    if match:
+        window=int(match.group(1),16)
+        break
+    time.sleep(.1)
+else:
+    raise AssertionError('Native window did not appear within 10 seconds')
 x.XSetInputFocus.argtypes=[c.c_void_p,c.c_ulong,c.c_int,c.c_ulong]
 x.XSetInputFocus(d,window,1,0)
 x.XFlush(d)
@@ -62,9 +69,13 @@ time.sleep(1)
 for reset in ['Escape', 'h', 'h', 'k', 'k', 'k']:
     key(reset)
 screenshot('board')
+x.XResizeWindow.argtypes=[c.c_void_p,c.c_ulong,c.c_uint,c.c_uint]
+x.XResizeWindow(d,window,1280,900);x.XFlush(d);time.sleep(.6);screenshot('board-1280')
+x.XResizeWindow(d,window,1600,1000);x.XFlush(d);time.sleep(.6)
+key('t');screenshot('board-light');key('t')
 key('Return');title_contains('Overview');screenshot('overview')
-click(123,179);title_contains('Comments');screenshot('comments')
-click(187,179);title_contains('Files');screenshot('files')
+key('2');title_contains('Comments');screenshot('comments')
+key('3');title_contains('Files');screenshot('files')
 key('Escape');key('l');key('j');key('Return');title_contains('Keep pending');screenshot('review')
 key('Escape');key('F1');screenshot('help')
 key('Escape');key('r');screenshot('refreshed')

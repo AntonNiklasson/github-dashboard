@@ -1,4 +1,5 @@
 mod engine;
+mod ui;
 use eframe::egui::{self, Color32, RichText};
 use engine::{Board, Engine, Item};
 use serde::{Deserialize, Serialize};
@@ -199,6 +200,17 @@ impl Dashboard {
             self.focus.0 = (self.focus.0 + 1).min(2);
             self.focus.1 = 0;
         }
+        if self.selected.is_some() {
+            for (key, tab) in [
+                (egui::Key::Num1, 0),
+                (egui::Key::Num2, 1),
+                (egui::Key::Num3, 2),
+            ] {
+                if ctx.input(|i| i.key_pressed(key)) {
+                    self.tab = tab;
+                }
+            }
+        }
         let items = self.visible(self.focus.0);
         if ctx.input(|i| i.key_pressed(egui::Key::J) || i.key_pressed(egui::Key::ArrowDown)) {
             self.focus.1 = (self.focus.1 + 1).min(items.len().saturating_sub(1));
@@ -216,6 +228,9 @@ impl Dashboard {
         {
             ctx.open_url(egui::OpenUrl::new_tab(item.url()));
         }
+        if ctx.input(|i| i.key_pressed(egui::Key::T)) {
+            self.settings.light = !self.settings.light;
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             self.help = !self.help;
         }
@@ -225,7 +240,10 @@ impl Dashboard {
             return;
         };
         let mut open = true;
-        egui::Window::new(item.title()).id(egui::Id::new("details")).open(&mut open).default_width(850.0).default_height(700.0).resizable(true).show(ctx,|ui|{
+        egui::Window::new("PR details").id(egui::Id::new("details-sheet")).title_bar(false).resizable(false).collapsible(false).fixed_pos(egui::pos2((ctx.screen_rect().right()-640.0).max(0.0),50.0)).fixed_size(egui::vec2(592.0,ctx.screen_rect().height()-98.0)).frame(egui::Frame::new().fill(ctx.style().visuals.window_fill).inner_margin(24).stroke(egui::Stroke::new(1.0_f32,ctx.style().visuals.widgets.noninteractive.bg_stroke.color))).show(ctx,|ui|{
+            ui.set_min_height((ctx.screen_rect().height()-98.0).max(400.0));
+            ui.horizontal(|ui|{ui.add(egui::Label::new(RichText::new(item.title()).font(egui::FontId::new(20.0,egui::FontFamily::Name("Inter Semibold".into())))).wrap());if ui.button("×").on_hover_text("Close · Escape").clicked(){open=false;}});
+            ui.add_space(8.0);
             ui.label(format!("{} · {} #{}",item.label,item.repo(),item.data["number"]));
             ui.horizontal_wrapped(|ui|{
                 ui.hyperlink_to("Open in browser",item.url());
@@ -345,190 +363,261 @@ impl eframe::App for Dashboard {
                 }
             }
         }
-        ctx.set_visuals(if self.settings.light {
-            egui::Visuals::light()
-        } else {
-            egui::Visuals::dark()
-        });
+        ui::theme(ctx, self.settings.light);
         self.keys(ctx);
-        egui::TopBottomPanel::top("header").show(ctx, |ui| {
-            ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.heading("GitHub Dashboard");
-                ui.add_space(20.0);
-                if ui
-                    .add_enabled(!self.busy, egui::Button::new("Refresh · R"))
-                    .clicked()
-                {
-                    self.send(Command::Refresh);
-                }
-                if self.busy {
-                    ui.spinner();
-                }
-                ui.checkbox(&mut self.settings.light, "Light");
-                if ui.button("Help · F1").clicked() {
-                    self.help = !self.help;
-                }
-                if ui.button("Restore dismissed reviews").clicked() {
-                    self.send(Command::Restore);
-                }
-                ui.label("Zoom");
-                if ui
-                    .add(egui::Slider::new(&mut self.settings.zoom, 0.8..=1.8).show_value(false))
-                    .changed()
-                {
-                    ctx.set_zoom_factor(self.settings.zoom);
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.settings.instance, String::new(), "All instances");
-                let mut instances = std::collections::BTreeMap::new();
-                for item in &self.board.items {
-                    instances.insert(item.instance.clone(), item.label.clone());
-                }
-                for (host, label) in instances {
-                    ui.selectable_value(&mut self.settings.instance, host, label);
-                }
-                ui.separator();
-                ui.label("Filter");
-                ui.text_edit_singleline(&mut self.settings.filter);
-                egui::ComboBox::from_id_salt("sort")
-                    .selected_text(
-                        [
-                            "Recently updated",
-                            "Repository",
-                            "Title",
-                            "Oldest first",
-                            "CI failures",
-                        ][self.settings.sort.min(4)],
-                    )
-                    .show_ui(ui, |ui| {
-                        for (i, label) in [
-                            "Recently updated",
-                            "Repository",
-                            "Title",
-                            "Oldest first",
-                            "CI failures",
-                        ]
-                        .iter()
-                        .enumerate()
+        egui::TopBottomPanel::top("header")
+            .frame(
+                egui::Frame::new()
+                    .fill(if self.settings.light {
+                        Color32::from_gray(250)
+                    } else {
+                        Color32::from_gray(23)
+                    })
+                    .inner_margin(egui::Margin::symmetric(16, 8))
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        ctx.style().visuals.widgets.noninteractive.bg_stroke.color,
+                    )),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    egui::Frame::new()
+                        .fill(ui.visuals().faint_bg_color)
+                        .corner_radius(4)
+                        .inner_margin(3)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(
+                                    &mut self.settings.instance,
+                                    String::new(),
+                                    RichText::new("All").strong(),
+                                );
+                                let instances: std::collections::BTreeMap<_, _> = self
+                                    .board
+                                    .items
+                                    .iter()
+                                    .map(|item| (item.instance.clone(), item.label.clone()))
+                                    .collect();
+                                for (host, label) in instances {
+                                    ui.selectable_value(
+                                        &mut self.settings.instance,
+                                        host,
+                                        RichText::new(format!("•  {label}")).strong(),
+                                    );
+                                }
+                            });
+                        });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.menu_button("⚙", |ui| {
+                            ui.set_min_width(240.0);
+                            ui.label(RichText::new("Dashboard settings").strong());
+                            ui.separator();
+                            ui.checkbox(&mut self.settings.light, "Light theme");
+                            ui.label("Display scale");
+                            if ui
+                                .add(egui::Slider::new(&mut self.settings.zoom, 0.8..=1.8))
+                                .changed()
+                            {
+                                ctx.set_zoom_factor(self.settings.zoom);
+                            }
+                            ui.label("Filter by title or repository");
+                            ui.text_edit_singleline(&mut self.settings.filter);
+                            ui.separator();
+                            if ui.button("Keyboard shortcuts · F1").clicked() {
+                                self.help = true;
+                                ui.close_menu();
+                            }
+                            if ui.button("Restore dismissed reviews").clicked() {
+                                self.send(Command::Restore);
+                                ui.close_menu();
+                            }
+                        });
+                        if ui
+                            .add_enabled(!self.busy, egui::Button::new("↻"))
+                            .on_hover_text("Refresh · R")
+                            .clicked()
                         {
-                            ui.selectable_value(&mut self.settings.sort, i, *label);
+                            self.send(Command::Refresh);
+                        }
+                        if self.busy {
+                            ui.spinner();
+                        }
+                        for health in &self.board.health {
+                            let color = if health.message == "Up to date" {
+                                ui::GREEN
+                            } else {
+                                ui::AMBER
+                            };
+                            let response = ui
+                                .horizontal(|ui| {
+                                    ui::dot(ui, color);
+                                    ui.label(
+                                        RichText::new(if health.message == "Up to date" {
+                                            "Synced"
+                                        } else {
+                                            "Sync status"
+                                        })
+                                        .size(11.0)
+                                        .color(ui::muted(ui)),
+                                    );
+                                })
+                                .response;
+                            response.on_hover_ui(|ui| {
+                                ui.strong(&health.label);
+                                ui.label(&health.message);
+                                ui.label(format!(
+                                    "Last updated {} seconds ago",
+                                    engine::now().saturating_sub(health.updated)
+                                ));
+                                if let Some(remaining) = health.remaining {
+                                    ui.label(format!("{remaining} API points remaining"));
+                                }
+                            });
                         }
                     });
-            });
-            ui.add_space(8.0);
-        });
-        egui::TopBottomPanel::bottom("health").show(ctx, |ui| {
-            for health in &self.board.health {
-                let age = engine::now().saturating_sub(health.updated);
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(&health.label);
-                    ui.label(&health.message);
-                    if health.updated > 0 {
-                        ui.small(format!("updated {}m ago", age / 60));
-                    }
-                    if let Some(remaining) = health.remaining {
-                        ui.small(format!("{remaining} API points left"));
-                    }
                 });
-            }
-            if !self.message.is_empty() {
-                ui.horizontal_wrapped(|ui| {
+            });
+        if !self.message.is_empty() {
+            egui::TopBottomPanel::bottom("message").show(ctx, |ui| {
+                ui.horizontal(|ui| {
                     ui.label(&self.message);
                     if ui.small_button("×").clicked() {
                         self.message.clear();
                     }
                 });
-            }
-        });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.columns(3, |columns| {
-                for (kind, title) in ["My pull requests", "Review requests", "Notifications"]
+            });
+        }
+        self.panel(ctx);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill))
+            .show(ctx, |ui| {
+                let board = ui.max_rect();
+                let fractions = [0.0, 0.4, 0.8, 1.0];
+                for (kind, title) in ["MY WORK", "REVIEW REQUESTS", "NOTIFICATIONS"]
                     .iter()
                     .enumerate()
                 {
-                    let items = self.visible(kind);
-                    columns[kind].heading(format!("{title}  {}", items.len()));
-                    columns[kind].separator();
-                    egui::ScrollArea::vertical()
-                        .id_salt(kind)
-                        .show(&mut columns[kind], |ui| {
-                            if items.is_empty() {
-                                ui.add_space(30.0);
-                                ui.label(if self.busy { "Loading…" } else { "All clear" });
-                            }
-                            for (index, item) in items.iter().enumerate() {
-                                let focused = self.focus == (kind, index);
-                                let response = egui::Frame::group(ui.style())
-                                    .fill(if focused {
-                                        ui.visuals().faint_bg_color
-                                    } else {
-                                        ui.visuals().window_fill()
-                                    })
-                                    .show(ui, |ui| {
-                                        ui.set_min_width((ui.available_width() - 4.0).max(0.0));
-                                        ui.small(format!("{} · {}", item.label, item.repo()));
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new(item.title()).size(16.0),
-                                                )
-                                                .wrap()
-                                                .frame(false),
+                    let left = board.left() + board.width() * fractions[kind];
+                    let right = board.left() + board.width() * fractions[kind + 1];
+                    if kind > 0 {
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(left, board.top()),
+                                egui::pos2(left, board.bottom()),
+                            ],
+                            egui::Stroke::new(
+                                1.0_f32,
+                                ui.visuals().widgets.noninteractive.bg_stroke.color,
+                            ),
+                        );
+                    }
+                    let rect = egui::Rect::from_min_max(
+                        egui::pos2(left + 16.0, board.top() + 16.0),
+                        egui::pos2(right - 16.0, board.bottom() - 12.0),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                        ui.set_clip_rect(rect);
+                        let items = self.visible(kind);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(*title)
+                                    .size(12.0)
+                                    .strong()
+                                    .color(ui::muted(ui)),
+                            );
+                            ui.label(
+                                RichText::new(items.len().to_string())
+                                    .size(12.0)
+                                    .color(ui::tertiary(ui)),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if right - left < 280.0 {
+                                        return;
+                                    }
+                                    egui::ComboBox::from_id_salt(("sort", kind))
+                                        .width(95.0)
+                                        .selected_text(
+                                            RichText::new(
+                                                [
+                                                    "UPDATED ↓",
+                                                    "REPO",
+                                                    "TITLE",
+                                                    "CREATED ↑",
+                                                    "CI FAILURES",
+                                                ][self.settings.sort.min(4)],
                                             )
-                                            .clicked()
-                                        {
-                                            self.focus = (kind, index);
-                                            self.select(item.clone());
-                                        }
-                                        if kind != 2 {
-                                            status(ui, item);
-                                            ui.small(format!(
-                                                "#{} · {} · {}",
-                                                item.data["number"],
-                                                item.data["author"]["login"]
-                                                    .as_str()
-                                                    .unwrap_or("unknown"),
-                                                item.text("updatedAt")
-                                            ));
-                                        } else {
-                                            ui.horizontal(|ui| {
-                                                ui.small(item.text("reason").replace('_', " "));
-                                                if ui
-                                                    .add_enabled(
-                                                        !self.busy,
-                                                        egui::Button::new("Done"),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    self.send(Command::Action(
-                                                        item.clone(),
-                                                        "done".into(),
-                                                        None,
-                                                    ));
-                                                }
-                                            });
-                                        }
-                                    })
-                                    .response;
-                                if focused
-                                    && ctx.input(|i| {
-                                        i.key_pressed(egui::Key::J)
-                                            || i.key_pressed(egui::Key::K)
-                                            || i.key_pressed(egui::Key::ArrowDown)
-                                            || i.key_pressed(egui::Key::ArrowUp)
-                                    })
-                                {
-                                    response.scroll_to_me(Some(egui::Align::Center));
-                                }
-                                ui.add_space(8.0);
-                            }
+                                            .size(10.0)
+                                            .color(ui::muted(ui)),
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            for (i, label) in [
+                                                "Recently updated",
+                                                "Repository",
+                                                "Title",
+                                                "Oldest first",
+                                                "CI failures",
+                                            ]
+                                            .iter()
+                                            .enumerate()
+                                            {
+                                                ui.selectable_value(
+                                                    &mut self.settings.sort,
+                                                    i,
+                                                    *label,
+                                                );
+                                            }
+                                        });
+                                },
+                            );
                         });
+                        ui.add_space(12.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt(kind)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if items.is_empty() {
+                                    ui.add_space(48.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            RichText::new(if self.busy {
+                                                "Loading…"
+                                            } else {
+                                                "All clear"
+                                            })
+                                            .size(14.0)
+                                            .color(ui::muted(ui)),
+                                        );
+                                    });
+                                }
+                                for (index, item) in items.iter().enumerate() {
+                                    let focused = self.focus == (kind, index);
+                                    let response = if kind == 2 {
+                                        ui::notification(ui, item, focused)
+                                    } else {
+                                        ui::card(ui, item, focused)
+                                    };
+                                    if response.clicked() {
+                                        self.focus = (kind, index);
+                                        self.select(item.clone());
+                                    }
+                                    if focused
+                                        && ctx.input(|i| {
+                                            i.key_pressed(egui::Key::J)
+                                                || i.key_pressed(egui::Key::K)
+                                                || i.key_pressed(egui::Key::ArrowDown)
+                                                || i.key_pressed(egui::Key::ArrowUp)
+                                        })
+                                    {
+                                        response.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                    ui.add_space(8.0);
+                                }
+                            });
+                    });
                 }
             });
-        });
-        self.panel(ctx);
         let title = self
             .selected
             .as_ref()
@@ -559,7 +648,7 @@ impl eframe::App for Dashboard {
                 });
         }
         if self.help {
-            egui::Window::new("Keyboard shortcuts").open(&mut self.help).show(ctx,|ui|{ui.label("H / L or ← / →: switch columns\nJ / K or ↓ / ↑: move selection\nEnter: inspect selected item\nO: open in browser\nR: refresh\nEscape: close details\nF1: shortcuts\n\nRefreshes every 60 seconds. Cached data stays visible offline.\nWindow position and size are restored for your second monitor.");});
+            egui::Window::new("Keyboard shortcuts").open(&mut self.help).show(ctx,|ui|{ui.label("H / L or ← / →: switch columns\nJ / K or ↓ / ↑: move selection\nEnter: inspect selected item\nO: open in browser\nR: refresh\nEscape: close details\n1 / 2 / 3: overview / comments / files\nT: toggle theme\nF1: shortcuts\n\nRefreshes every 60 seconds. Cached data stays visible offline.\nWindow position and size are restored for your second monitor.");});
         }
         ctx.request_repaint_after(Duration::from_millis(250));
     }
@@ -638,6 +727,7 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(move |cc| {
+            ui::fonts(&cc.egui_ctx);
             let mut settings: Settings = cc
                 .storage
                 .and_then(|s| eframe::get_value(s, "settings"))
