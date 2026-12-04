@@ -2,6 +2,17 @@
 
 A keyboard-driven dashboard for your own pull requests across multiple GitHub instances (github.com + GitHub Enterprise), built for a second monitor.
 
+## Native desktop app (default)
+
+A single Rust binary (egui/eframe, reqwest, SQLite) in [`packages/native`](packages/native/README.md), with no webview or Node process. Install stable Rust, then:
+
+```sh
+pnpm dev         # native app (debug build)
+pnpm demo        # isolated sample board, no credentials or network
+pnpm build       # release executable; macOS also produces a .app and zip
+pnpm playground  # PR card layout playground
+```
+
 ## Desktop app (Tauri)
 
 The app is a Tauri 2 project in [`packages/tauri`](packages/tauri/README.md): a Rust sync engine with a SQLite snapshot cache behind the React/Tailwind UI. It focuses on your own open PRs — review requests and notifications are intentionally not fetched.
@@ -11,12 +22,12 @@ Install stable Rust and Node 22+ with pnpm, then from the repository root:
 ```sh
 pnpm install
 
-pnpm dev              # dev window with hot-reloading UI
-pnpm demo             # isolated sample board, no credentials or network
-pnpm build            # release .app/.dmg for this machine's arch
-pnpm build:universal  # release .app/.dmg for Apple Silicon + Intel
-pnpm build:debug      # debug bundle, faster to build
-pnpm test             # Rust engine tests
+pnpm dev:tauri        # dev window with hot-reloading UI
+pnpm demo:tauri       # isolated sample board, no credentials or network
+pnpm build:tauri      # release .app/.dmg for this machine's arch
+pnpm build:tauri:universal # release .app/.dmg for Apple Silicon + Intel
+pnpm build:tauri:debug # debug bundle, faster to build
+pnpm test             # Rust engine tests (native + Tauri)
 ```
 
 The window opens at 800×800 (min 360×400) — drag it to the second monitor. It reads the same `~/.config/github-dashboard/config.yml` as before and keeps its own SQLite cache at `~/.cache/github-dashboard/tauri.sqlite`. Refresh runs every minute; cached cards stay visible through network failures. Tokens are never persisted to SQLite or included in errors.

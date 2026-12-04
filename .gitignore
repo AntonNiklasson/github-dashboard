@@ -13,3 +13,7 @@ packages/tauri/src-tauri/target/
 packages/tauri/src-tauri/gen/
 packages/tauri/src-tauri/.cargo/config.toml
 packages/tauri/src-tauri/release/
+
+packages/native/target/
+packages/native/release/
+packages/native/test-results/
