@@ -267,44 +267,6 @@ pub fn card(ui: &mut egui::Ui, item: &Item, focused: bool) -> egui::Response {
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
-pub fn notification(ui: &mut egui::Ui, item: &Item, focused: bool) -> egui::Response {
-    let width = ui.available_width();
-    let frame = egui::Frame::new()
-        .fill(if focused {
-            ui.visuals().faint_bg_color
-        } else {
-            Color32::TRANSPARENT
-        })
-        .corner_radius(4)
-        .inner_margin(egui::Margin::symmetric(8, 10))
-        .show(ui, |ui| {
-            ui.set_width((width - 16.0).max(0.0));
-            ui.horizontal(|ui| {
-                dot(ui, GREEN);
-                ui.add(
-                    egui::Label::new(RichText::new(item.repo()).size(12.0).color(muted(ui)))
-                        .truncate(),
-                );
-            });
-            ui.label(RichText::new(item.title()).size(14.0));
-            ui.label(
-                RichText::new(format!(
-                    "{}  {}",
-                    item.text("reason").replace('_', " "),
-                    age(item.text("updated_at"))
-                ))
-                .size(11.0)
-                .color(muted(ui)),
-            );
-        });
-    ui.interact(
-        frame.response.rect,
-        ui.id().with(item.key()),
-        egui::Sense::click(),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

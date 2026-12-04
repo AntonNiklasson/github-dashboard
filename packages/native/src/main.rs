@@ -10,7 +10,6 @@ enum Command {
     Refresh,
     Details(Item),
     Action(Item, String, Option<Value>),
-    Restore,
 }
 enum Event {
     Board(Board),
@@ -60,12 +59,6 @@ fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, demo: bool) {
         match rx.recv_timeout(Duration::from_secs(60)) {
             Ok(Command::Refresh) | Err(mpsc::RecvTimeoutError::Timeout) => refresh(&mut engine),
             Err(_) => break,
-            Ok(Command::Restore) => match engine.restore() {
-                Ok(()) => refresh(&mut engine),
-                Err(e) => {
-                    let _ = tx.send(Event::Message(e));
-                }
-            },
             Ok(Command::Details(item)) => {
                 let result = engine::config()
                     .and_then(|c| {
@@ -192,14 +185,6 @@ impl Dashboard {
         if ctx.input(|i| i.key_pressed(egui::Key::R)) {
             self.send(Command::Refresh);
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::H) || i.key_pressed(egui::Key::ArrowLeft)) {
-            self.focus.0 = self.focus.0.saturating_sub(1);
-            self.focus.1 = 0;
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::L) || i.key_pressed(egui::Key::ArrowRight)) {
-            self.focus.0 = (self.focus.0 + 1).min(2);
-            self.focus.1 = 0;
-        }
         if self.selected.is_some() {
             for (key, tab) in [
                 (egui::Key::Num1, 0),
@@ -240,7 +225,7 @@ impl Dashboard {
             return;
         };
         let mut open = true;
-        egui::Window::new("PR details").id(egui::Id::new("details-sheet")).title_bar(false).resizable(false).collapsible(false).fixed_pos(egui::pos2((ctx.screen_rect().right()-640.0).max(0.0),50.0)).fixed_size(egui::vec2(592.0,ctx.screen_rect().height()-98.0)).frame(egui::Frame::new().fill(ctx.style().visuals.window_fill).inner_margin(24).stroke(egui::Stroke::new(1.0_f32,ctx.style().visuals.widgets.noninteractive.bg_stroke.color))).show(ctx,|ui|{
+        egui::Window::new("PR details").id(egui::Id::new("details-sheet")).title_bar(false).resizable(false).collapsible(false).fixed_pos(egui::pos2((ctx.screen_rect().right()-ctx.screen_rect().width().min(640.0)).max(0.0),50.0)).fixed_size(egui::vec2((ctx.screen_rect().width().min(640.0)-48.0).max(250.0),ctx.screen_rect().height()-98.0)).frame(egui::Frame::new().fill(ctx.style().visuals.window_fill).inner_margin(24).stroke(egui::Stroke::new(1.0_f32,ctx.style().visuals.widgets.noninteractive.bg_stroke.color))).show(ctx,|ui|{
             ui.set_min_height((ctx.screen_rect().height()-98.0).max(400.0));
             ui.horizontal(|ui|{ui.add(egui::Label::new(RichText::new(item.title()).font(egui::FontId::new(20.0,egui::FontFamily::Name("Inter Semibold".into())))).wrap());if ui.button("×").on_hover_text("Close · Escape").clicked(){open=false;}});
             ui.add_space(8.0);
@@ -250,7 +235,7 @@ impl Dashboard {
                 if ui.button("Copy URL").clicked(){ui.ctx().copy_text(item.url());}
                 if ui.button("Copy branch").clicked(){ui.ctx().copy_text(item.text("headRefName").into());}
                 if item.kind!=2 {
-                    for (label,action) in [("Approve","approve"),("Toggle draft / ready","draft"),("Toggle auto-merge","auto")] {if ui.add_enabled(!self.busy,egui::Button::new(label)).clicked(){self.confirm=Some((item.clone(),action.into()));}}
+                    for (label,action) in [("Toggle draft / ready","draft"),("Toggle auto-merge","auto")] {if ui.add_enabled(!self.busy,egui::Button::new(label)).clicked(){self.confirm=Some((item.clone(),action.into()));}}
                     if item.kind==1 && ui.button("Dismiss review locally").clicked(){self.send(Command::Action(item.clone(),"dismiss".into(),None));self.selected=None;}
                 } else if ui.add_enabled(!self.busy,egui::Button::new("Mark done")).clicked(){self.send(Command::Action(item.clone(),"done".into(),None));self.selected=None;}
             });
@@ -427,10 +412,6 @@ impl eframe::App for Dashboard {
                                 self.help = true;
                                 ui.close_menu();
                             }
-                            if ui.button("Restore dismissed reviews").clicked() {
-                                self.send(Command::Restore);
-                                ui.close_menu();
-                            }
                         });
                         if ui
                             .add_enabled(!self.busy, egui::Button::new("↻"))
@@ -492,11 +473,8 @@ impl eframe::App for Dashboard {
             .frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill))
             .show(ctx, |ui| {
                 let board = ui.max_rect();
-                let fractions = [0.0, 0.4, 0.8, 1.0];
-                for (kind, title) in ["MY WORK", "REVIEW REQUESTS", "NOTIFICATIONS"]
-                    .iter()
-                    .enumerate()
-                {
+                let fractions = [0.0, 1.0];
+                for (kind, title) in ["MY WORK"].iter().enumerate() {
                     let left = board.left() + board.width() * fractions[kind];
                     let right = board.left() + board.width() * fractions[kind + 1];
                     if kind > 0 {
@@ -593,11 +571,7 @@ impl eframe::App for Dashboard {
                                 }
                                 for (index, item) in items.iter().enumerate() {
                                     let focused = self.focus == (kind, index);
-                                    let response = if kind == 2 {
-                                        ui::notification(ui, item, focused)
-                                    } else {
-                                        ui::card(ui, item, focused)
-                                    };
+                                    let response = ui::card(ui, item, focused);
                                     if response.clicked() {
                                         self.focus = (kind, index);
                                         self.select(item.clone());
@@ -648,7 +622,7 @@ impl eframe::App for Dashboard {
                 });
         }
         if self.help {
-            egui::Window::new("Keyboard shortcuts").open(&mut self.help).show(ctx,|ui|{ui.label("H / L or ← / →: switch columns\nJ / K or ↓ / ↑: move selection\nEnter: inspect selected item\nO: open in browser\nR: refresh\nEscape: close details\n1 / 2 / 3: overview / comments / files\nT: toggle theme\nF1: shortcuts\n\nRefreshes every 60 seconds. Cached data stays visible offline.\nWindow position and size are restored for your second monitor.");});
+            egui::Window::new("Keyboard shortcuts").open(&mut self.help).show(ctx,|ui|{ui.label("J / K or ↓ / ↑: move selection\nEnter: inspect selected item\nO: open in browser\nR: refresh\nEscape: close details\n1 / 2 / 3: overview / comments / files\nT: toggle theme\nF1: shortcuts\n\nRefreshes every 60 seconds. Cached data stays visible offline.\nWindow position and size are restored for your second monitor.");});
         }
         ctx.request_repaint_after(Duration::from_millis(250));
     }
@@ -721,9 +695,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "GitHub Dashboard",
         eframe::NativeOptions {
+            persist_window: std::env::var_os("NATIVE_PREVIEW").is_none(),
             viewport: egui::ViewportBuilder::default()
-                .with_inner_size([1600.0, 1000.0])
-                .with_min_inner_size([900.0, 600.0]),
+                .with_inner_size([640.0, 900.0])
+                .with_min_inner_size([360.0, 400.0]),
             ..Default::default()
         },
         Box::new(move |cc| {

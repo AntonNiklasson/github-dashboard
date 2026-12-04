@@ -25,7 +25,9 @@ for attempt in range(100):
     match=re.search(r'(0x[0-9a-f]+) "GitHub Dashboard',tree)
     if match:
         window=int(match.group(1),16)
-        break
+        info=subprocess.check_output(['xwininfo','-id',hex(window)],text=True)
+        if 'IsViewable' in info:
+            break
     time.sleep(.1)
 else:
     raise AssertionError('Native window did not appear within 10 seconds')
@@ -70,13 +72,13 @@ for reset in ['Escape', 'h', 'h', 'k', 'k', 'k']:
     key(reset)
 screenshot('board')
 x.XResizeWindow.argtypes=[c.c_void_p,c.c_ulong,c.c_uint,c.c_uint]
-x.XResizeWindow(d,window,1280,900);x.XFlush(d);time.sleep(.6);screenshot('board-1280')
+x.XResizeWindow(d,window,420,800);x.XFlush(d);time.sleep(.6);screenshot('board-420')
 x.XResizeWindow(d,window,1600,1000);x.XFlush(d);time.sleep(.6)
 key('t');screenshot('board-light');key('t')
 key('Return');title_contains('Overview');screenshot('overview')
 key('2');title_contains('Comments');screenshot('comments')
 key('3');title_contains('Files');screenshot('files')
-key('Escape');key('l');key('j');key('Return');title_contains('Keep pending');screenshot('review')
+key('Escape');key('j');key('Return');title_contains('Keep pending');screenshot('next-pr')
 key('Escape');key('F1');screenshot('help')
 key('Escape');key('r');screenshot('refreshed')
 # Ask the application to close normally so eframe saves geometry/settings.
