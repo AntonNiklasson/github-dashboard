@@ -8,6 +8,7 @@ mkdir -p "$preview_logs"
 export PATH="$HOME/.cargo/bin:$preview_tools/usr/bin:$PATH"
 export PYTHONPATH="$preview_tools/usr/lib/python3/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
 export LD_LIBRARY_PATH="$preview_tools/usr/lib/x86_64-linux-gnu:$(pwd)/release/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export NATIVE_PREVIEW=1
 export DISPLAY="${NATIVE_PREVIEW_DISPLAY:-:97}"
 web_root="${NOVNC_ROOT:-$preview_tools/usr/share/novnc}"
 if ! command -v x11vnc >/dev/null || [ ! -f "$web_root/vnc.html" ]; then
@@ -17,7 +18,7 @@ fi
 processes=()
 cleanup() { for process in "${processes[@]}"; do kill "$process" 2>/dev/null || true; done; wait || true; }
 trap cleanup EXIT INT TERM
-Xvfb "$DISPLAY" -screen 0 1600x1000x24 -ac -nolisten tcp > "$preview_logs/display.log" 2>&1 &
+Xvfb "$DISPLAY" -screen 0 640x900x24 -ac -nolisten tcp > "$preview_logs/display.log" 2>&1 &
 processes+=("$!")
 # Wait for the display to become ready rather than racing the first app launch.
 for attempt in {1..50}; do

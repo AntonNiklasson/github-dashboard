@@ -287,6 +287,7 @@ impl Engine {
             }
         }
         self.hide_dismissed(&mut board);
+        board.items.retain(|item| item.kind == 0);
         board
     }
     fn hide_dismissed(&self, board: &mut Board) {
@@ -311,6 +312,7 @@ impl Engine {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+    #[cfg(test)]
     pub fn restore(&self) -> Result<()> {
         self.db
             .execute("DELETE FROM dismissed", [])
@@ -378,6 +380,7 @@ impl Engine {
             }
         }
         self.hide_dismissed(&mut board);
+        board.items.retain(|item| item.kind == 0);
         board
     }
     fn fetch(&mut self, i: &Instance) -> Result<(Vec<Item>, u64)> {
@@ -404,7 +407,7 @@ impl Engine {
         };
         let mut items = vec![];
         let mut remaining = u64::MAX;
-        for (kind, qualifier) in ["author", "review-requested"].iter().enumerate() {
+        for (kind, qualifier) in ["author"].iter().enumerate() {
             let mut cursor = Value::Null;
             loop {
                 let data = self.graphql(
@@ -447,14 +450,6 @@ impl Engine {
             if remaining < 200 {
                 return Err("Rate limit reserve reached; keeping cached snapshot".into());
             }
-        }
-        for data in self.pages(i, "notifications")? {
-            items.push(Item {
-                instance: i.host(),
-                label: i.label(),
-                kind: 2,
-                data,
-            });
         }
         Ok((items, remaining))
     }
@@ -651,8 +646,6 @@ mod tests {
         let (url, server) = mock(vec![
             (200, json!({"login":"anton"})),
             (200, response("authored")),
-            (200, response("review")),
-            (200, json!([])),
             (503, json!({})),
         ]);
         engine.endpoint = Some(url);
@@ -660,14 +653,20 @@ mod tests {
             instances: vec![instance()],
         };
         let board = engine.cycle(&config);
-        assert_eq!(board.items.len(), 2);
+        assert_eq!(board.items.len(), 1);
         assert_eq!(board.health[0].message, "Up to date");
         let offline = engine.cycle(&config);
-        assert_eq!(offline.items.len(), 2);
+        assert_eq!(offline.items.len(), 1);
         assert!(offline.health[0].message.contains("503"));
         let requests = server.join().unwrap();
         assert!(requests[1].contains("author:anton"));
-        assert!(requests[2].contains("review-requested:anton"));
+        assert_eq!(requests.len(), 3);
+        assert!(
+            requests
+                .iter()
+                .all(|request| !request.contains("review-requested")
+                    && !request.contains("/notifications"))
+        );
         assert!(requests[0].contains("Bearer secret"));
     }
     #[test]
