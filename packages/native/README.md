@@ -36,3 +36,19 @@ cargo run --manifest-path packages/native/Cargo.toml -- --check
 For actual native UI feedback on Linux, launch Xvfb on `:96` with an `1800x1100x24` screen, run the executable with `DISPLAY=:96 --demo`, then run `DISPLAY=:96 python3 packages/native/scripts/smoke.py`. It drives X11 keyboard/mouse events and captures PNGs under `test-results/`. It requires libX11 and libXtst, no Python packages. CI builds/tests Linux and macOS and uploads release artifacts; the X11 UI scenario runs on Linux.
 
 Visual styling follows the web client: bundled Inter fonts (license in `assets/Inter-LICENSE.txt`), a compact instance header, 2:2:1 column proportions, PR state glyphs, muted metadata, semantic status pills, and a right-hand detail sheet. The native smoke scenario captures dark/light boards and a 1280px window in addition to the detail screens.
+
+## Shared remote desktop preview
+
+`bash packages/native/scripts/preview.sh` runs the actual native app in Xvfb, serves it through x11vnc + noVNC on loopback port 6080, and watches Rust sources/assets for successful rebuilds. A failed build keeps the last working app visible. Add `--demo` for fixtures; by default it uses the remote machine's existing configuration.
+
+Dependencies: Xvfb, xwininfo, x11vnc, noVNC and Python websockify. On Debian/Ubuntu they can be installed with `sudo apt install xvfb x11-utils x11vnc novnc python3-websockify`. Set `NOVNC_ROOT=/usr/share/novnc` for system noVNC. On this development host they are extracted without root into `~/.cache/github-dashboard/preview-tools`. Both VNC (5907) and HTTP/WebSocket (6080) bind to loopback only.
+
+From your local computer, keep an SSH tunnel running:
+
+```sh
+ssh -N -L 6080:127.0.0.1:6080 anton@burk
+```
+
+Use your usual SSH host/address if it differs from `burk`. Open `http://localhost:6080/vnc.html?autoconnect=true&resize=scale` locally. Mouse and keyboard control the same app the agent inspects. This is the Linux native app, so final macOS behavior still needs a local check.
+
+The current preview runs as a user service. Inspect it with `systemctl --user status github-dashboard-preview`, stop it with `systemctl --user stop github-dashboard-preview`, and read logs in `~/.local/state/github-dashboard/preview/`. Closing the browser disconnects the viewer without stopping the app. The transient service survives SSH disconnection but is not enabled across machine reboots.
