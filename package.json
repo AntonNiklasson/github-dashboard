@@ -3,12 +3,12 @@
   "private": true,
   "packageManager": "pnpm@10.29.3",
   "scripts": {
-    "dev": "mkdir -p .logs && pnpm --filter desktop build && concurrently --kill-others -n server,web,desktop -c blue,green,magenta \"pnpm --filter server dev 2>&1 | tee .logs/server.log\" \"pnpm --filter web dev 2>&1 | tee .logs/web.log\" \"wait-on http://localhost:7200 && pnpm --filter desktop dev 2>&1 | tee .logs/desktop.log\"",
+    "dev": "sh packages/native/scripts/run.sh",
     "dev:web": "mkdir -p .logs && concurrently --kill-others -n server,web -c blue,green \"pnpm --filter server dev 2>&1 | tee .logs/server.log\" \"pnpm --filter web dev 2>&1 | tee .logs/web.log\"",
-    "demo": "DEMO=1 pnpm dev",
+    "demo": "sh packages/native/scripts/run.sh --demo",
     "demo:web": "DEMO=1 pnpm dev:web",
     "build": "pnpm --filter sync build && pnpm --filter cli build && pnpm --filter server build && pnpm --filter web build",
-    "build:desktop": "pnpm build && pnpm --filter desktop build && pnpm --filter desktop package",
+    "build:desktop": "sh packages/native/scripts/package.sh",
     "lint": "oxlint && pnpm check:boundaries",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
@@ -20,7 +20,14 @@
     "scenario": "pnpm --filter web build && pnpm --filter harness scenario",
     "test:e2e": "pnpm --filter sync build && pnpm --filter web build && pnpm --filter harness test:e2e",
     "check:boundaries": "node --test scripts/check-boundaries.test.mjs && node scripts/check-boundaries.mjs",
-    "test:desktop": "pnpm build && pnpm --filter desktop build && pnpm --filter harness test:desktop"
+    "test:desktop": "pnpm build && pnpm --filter desktop build && pnpm --filter harness test:desktop",
+    "dev:native": "sh packages/native/scripts/run.sh",
+    "demo:native": "sh packages/native/scripts/run.sh --demo",
+    "build:native": "sh packages/native/scripts/package.sh",
+    "test:native": "cargo test --manifest-path packages/native/Cargo.toml",
+    "dev:electron": "mkdir -p .logs && pnpm --filter desktop build && concurrently --kill-others -n server,web,desktop -c blue,green,magenta \"pnpm --filter server dev 2>&1 | tee .logs/server.log\" \"pnpm --filter web dev 2>&1 | tee .logs/web.log\" \"wait-on http://localhost:7200 && pnpm --filter desktop dev 2>&1 | tee .logs/desktop.log\"",
+    "demo:electron": "DEMO=1 pnpm dev:electron",
+    "build:electron": "pnpm build && pnpm --filter desktop build && pnpm --filter desktop package"
   },
   "devDependencies": {
     "@typescript/native-preview": "7.0.0-dev.20260420.1",

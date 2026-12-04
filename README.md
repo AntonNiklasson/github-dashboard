@@ -4,23 +4,28 @@ A keyboard-driven dashboard for your GitHub pull requests, review requests and n
 
 ![Dashboard screenshot](./demo.png)
 
+## Native Rust desktop
+
+The Rust desktop client is in [`packages/native`](packages/native/README.md). Run `pnpm dev:native`, or `pnpm build:native` for a release executable/macOS app. It uses the existing configuration and its own SQLite cache.
+
 ## Clients
 
-There are currently two clients:
+The default desktop client is now the native Rust app. The original clients remain available as reference and for the TUI:
 
 - **TUI** (`packages/cli`) — terminal UI built on the new sync engine (`packages/sync`, SQLite cache + bulk GraphQL). Browse PRs/reviews/notifications, read descriptions and comments, review diffs and post line comments, toggle draft/auto-merge, approve. Press `?` for keyboard shortcuts.
 - **Web app** (`packages/web` + `packages/server`, optionally wrapped in Electron via `packages/desktop`) — browser dashboard backed by a Hono API adapter to the shared sync engine and SQLite cache. A pre-built macOS app is on the [Releases page](https://github.com/AntonNiklasson/github-dashboard/releases).
 
 ## Development
 
-Requires Node 22+ and pnpm. TUI icons need a Nerd Font.
+The native desktop requires stable Rust. The original clients require Node 22+ and pnpm. TUI icons need a Nerd Font.
 
 ```sh
 pnpm install
 
 pnpm dev:cli           # TUI, restarts on source changes
 pnpm dev:web           # web app: server (:7100) + Vite (:7200)
-pnpm dev               # web app in an Electron window
+pnpm dev               # native Rust desktop app
+pnpm dev:electron      # original web app in an Electron window
 ```
 
 Other useful commands:

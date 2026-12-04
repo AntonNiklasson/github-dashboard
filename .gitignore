@@ -13,3 +13,7 @@ packages/harness/test-results/
 packages/harness/playwright-report/
 packages/harness/desktop-test-results/
 packages/harness/desktop-report/
+
+packages/native/target/
+packages/native/release/
+packages/native/test-results/
