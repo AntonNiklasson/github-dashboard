@@ -17,3 +17,8 @@ packages/harness/desktop-report/
 packages/native/target/
 packages/native/release/
 packages/native/test-results/
+
+packages/tauri/src-tauri/target/
+packages/tauri/src-tauri/gen/
+packages/tauri/src-tauri/.cargo/config.toml
+packages/taui/src-tauri/release/

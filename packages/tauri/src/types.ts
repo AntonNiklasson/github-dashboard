@@ -1,0 +1,81 @@
+export interface Instance {
+  id: string;
+  label: string;
+  username: string;
+}
+
+export interface PR {
+  id: number | string;
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  repo: string;
+  createdAt?: string;
+  updatedAt: string;
+  author: string;
+  authorAvatar: string;
+  draft: boolean;
+  merged?: boolean;
+  ciStatus: string;
+  inMergeQueue: boolean;
+  autoMerge: boolean;
+  autoMergeAllowed?: boolean;
+  headBranch: string;
+  baseBranch: string;
+  reviews: { approved: string[]; changesRequested: string[] };
+  reviewDecision?: string | null;
+  mergeStateStatus?: string | null;
+  unresolvedThreadCount?: number;
+  additions: number;
+  deletions: number;
+  commits: number;
+  commentCount: number;
+  labels: string[];
+  mergeable?: boolean | null;
+  instanceId?: string;
+  instanceLabel?: string;
+}
+
+export interface ReviewRequest {
+  id: number | string;
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  repo: string;
+  createdAt?: string;
+  updatedAt: string;
+  author: string;
+  authorAvatar: string;
+  draft: boolean;
+  merged?: boolean;
+  ciStatus: string;
+  inMergeQueue: boolean;
+  autoMerge: boolean;
+  headBranch: string;
+  baseBranch: string;
+  reviews: { approved: string[]; changesRequested: string[] };
+  reviewDecision?: string | null;
+  unresolvedThreadCount?: number;
+  additions: number;
+  deletions: number;
+  commits: number;
+  commentCount: number;
+  instanceId?: string;
+  instanceLabel?: string;
+  mergeable?: boolean | null;
+}
+
+export interface Notification {
+  id: string;
+  title: string;
+  type: string | null;
+  reason: string;
+  repo: string;
+  updatedAt: string;
+  unread: boolean;
+  url: string;
+  instanceId?: string;
+  instanceLabel?: string;
+}
