@@ -1,33 +1,23 @@
 # Agent notes
 
-Monorepo: `packages/server` (Hono API, port 7100) + `packages/web` (Vite/React, port 7200, proxies `/api` to server).
+Monorepo: `packages/tauri` — a Tauri 2 desktop app. `src-tauri/` holds the Rust sync engine, SQLite cache, and Tauri commands; `src/` holds the React/Tailwind frontend. Scoped to your own open PRs ("My Work"); notifications and review requests are intentionally not fetched.
 
 ## Validating your own work
 
 Close the loop before declaring done. Available tools:
 
-- `pnpm typecheck` — TS across both packages
-- `pnpm test` — vitest in both packages
+- `cargo fmt --manifest-path packages/tauri/src-tauri/Cargo.toml --check`
+- `cargo clippy --manifest-path packages/tauri/src-tauri/Cargo.toml --all-targets -- -D warnings`
+- `pnpm test` — Rust engine tests
+- `pnpm typecheck` — frontend TS
 - `pnpm lint` — oxlint
 - `pnpm fmt:check` — oxfmt
-- `pnpm test:e2e` — browser scenario through the built web app, real API, sync engine, and temporary SQLite cache. Install Chromium once with `pnpm --filter harness exec playwright install chromium`. Failure traces, screenshots, and diagnostics go to `packages/harness/test-results/` and `playwright-report/`.
-- `pnpm test:desktop` — macOS packaged-app launch/restart/SQLite/shutdown check; restores the host native addon after packaging.
-- `pnpm check:boundaries` — enforce sync-only GitHub access (also part of lint).
-- `pnpm scenario` — interactive isolated board; enter `queued`, `queue-failed`, `offline`, or `in-flight` to drive upstream transitions. See `packages/harness/README.md`.
-- `pnpm dev:web` — runs server + web concurrently (long-running; start in background). For agent work prefer this over `pnpm dev`, which also spawns an Electron window. Stdout/stderr is tee'd to `.logs/server.log` and `.logs/web.log` — tail or read these to inspect output. Logs reset on each start; accumulate across hot reloads within a session.
+- `pnpm demo:tauri` — isolated fixture board; no credentials or network. Use this for visual/interaction checks instead of touching real config.
+- `pnpm dev:tauri` — vite dev server + Tauri window, hot-reloading frontend.
 
-For UI/UX changes, type-checks aren't enough — run `pnpm test:e2e` for repeatable scenarios. For interactive exploration, drive the app via the **Playwright MCP** (`.mcp.json`):
+The pre-commit hook runs lint, fmt:check, typecheck and `pnpm test` — keep commits small so this stays fast.
 
-- `browser_navigate` to `http://localhost:7200`
-- `browser_snapshot` for the accessibility tree (preferred over screenshots for assertions)
-- `browser_click`, `browser_type`, `browser_press_key` to exercise keyboard shortcuts
-- `browser_console_messages` to catch runtime errors
-- `browser_network_requests` to verify `/api/*` calls
-- `browser_take_screenshot` only when visual confirmation is needed
-
-Typical loop: edit → dev server hot-reloads → snapshot/interact → check console + `.logs/*` → iterate.
-
-A config file with valid tokens already exists at `~/.config/github-dashboard/config.yml`; don't overwrite it.
+For UI/UX changes, type-checks aren't enough. Drive the built app visually: run it under Xvfb (e.g. `Xvfb :99 -screen 0 640x900x24`) with the binary from `packages/tauri/src-tauri/target/debug/`, exercise it with `xdotool` keys, and grab screenshots with `ffmpeg -f x11grab`. On hosts without webkit2gtk system libraries, see `packages/tauri/README.md` for the rootless sysroot setup.
 
 ## Code style
 
@@ -37,4 +27,4 @@ Things `oxfmt`/`oxlint` won't catch but we still care about:
 
 ## Review size
 
-Prefer small, focused commits and stacked PRs over large implementations. Keep verification infrastructure and product behavior changes in separate layers, each independently verifiable.
+Prefer small, focused commits and stacked PRs over large implementations.
