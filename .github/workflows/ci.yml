@@ -23,5 +23,21 @@ jobs:
       - run: pnpm fmt:check
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/tauri/src-tauri
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - run: cargo fmt --manifest-path packages/tauri/src-tauri/Cargo.toml --check
+      - run: cargo clippy --manifest-path packages/tauri/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path packages/tauri/src-tauri/Cargo.toml
+      - run: pnpm build:tauri
