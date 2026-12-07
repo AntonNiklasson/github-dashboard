@@ -3,9 +3,9 @@
   "private": true,
   "packageManager": "pnpm@10.29.3",
   "scripts": {
-    "dev": "sh packages/native/scripts/run.sh",
+    "dev": "bash packages/tauri/scripts/dev.sh",
     "dev:web": "mkdir -p .logs && concurrently --kill-others -n server,web -c blue,green \"pnpm --filter server dev 2>&1 | tee .logs/server.log\" \"pnpm --filter web dev 2>&1 | tee .logs/web.log\"",
-    "demo": "sh packages/native/scripts/run.sh --demo",
+    "demo": "bash packages/tauri/scripts/dev.sh -- --demo",
     "demo:web": "DEMO=1 pnpm dev:web",
     "build": "pnpm --filter sync build && pnpm --filter cli build && pnpm --filter server build && pnpm --filter web build",
     "build:desktop": "sh packages/native/scripts/package.sh",
