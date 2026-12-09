@@ -258,6 +258,8 @@ pub fn run() {
     let demo = std::env::args().any(|a| a == "--demo");
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // Saves size, position and monitor on exit; restores them on start.
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(move |app| {
             if !demo {
                 match Engine::open(Engine::default_path()) {
