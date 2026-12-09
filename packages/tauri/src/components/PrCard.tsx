@@ -1,12 +1,10 @@
 import { Card } from "@/components/ui/card";
-import { getInstanceColor } from "../instance-colors";
 import { PrStateIcon } from "./PrStateIcon";
-import { StatusBadge, toCiStatus } from "./StatusBadge";
+import { CiIcon, toCiStatus } from "./StatusBadge";
 import { useState, useRef, useEffect } from "react";
 import {
   ArrowRight,
   GitBranch,
-  GitCommit,
   MessageSquare,
   MessageSquareWarning,
   Rocket,
@@ -54,8 +52,6 @@ export function PrCard({
   title,
   url,
   repo,
-  number,
-  createdAt,
   updatedAt,
   mergeStatus,
   ciStatus,
@@ -64,15 +60,10 @@ export function PrCard({
   baseBranch,
   reviews,
   reviewDecision,
-  additions,
-  deletions,
-  commits,
   commentCount,
   focused,
   loading,
-  instanceId,
   instanceLabel: _instanceLabel,
-  author,
   authorAvatar: _authorAvatar,
   editing,
   onSaveTitle,
@@ -113,36 +104,22 @@ export function PrCard({
 
   return (
     <Card
-      className={`@container/card relative px-4 py-3.5 transition-colors hover:bg-accent ${
+      className={`@container/card relative px-3 py-2 transition-colors hover:bg-accent ${
         focused && !editing
           ? "outline-3 outline-blue-500 shadow-md shadow-blue-500/25"
           : ""
       }`}
     >
       <div className="flex">
-        <div className="flex shrink-0 items-center justify-center pr-4">
+        <div className="flex shrink-0 flex-col items-center gap-1.5 pt-0.5 pr-3">
           <PrStateIcon status={mergeStatus} loading={loading} />
+          <CiIcon status={merged ? null : toCiStatus(ciStatus)} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            {instanceId && (
-              <span
-                className="h-2 w-2 shrink-0 rounded-full"
-                style={{ backgroundColor: getInstanceColor(instanceId) }}
-                title={`Instance: ${instanceId}`}
-              />
-            )}
             <Text size="small" variant="secondary" className="truncate">
               {repo}
             </Text>
-            <Text size="small" variant="tertiary" className="shrink-0">
-              #{number}
-            </Text>
-            {author && (
-              <Text size="small" variant="tertiary" className="ml-1 truncate">
-                @{author}
-              </Text>
-            )}
             <div className="ml-auto flex shrink-0 items-center gap-1">
               {reviews.approved.length > 0 && (
                 <ReviewStamp kind="approved" count={reviews.approved.length} />
@@ -174,104 +151,62 @@ export function PrCard({
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-1 block"
+              className="mt-0.5 block"
             >
               <Text bold>{title}</Text>
             </a>
           )}
-          {headBranch && (
-            <div className="mt-1 flex items-center gap-1.5 font-mono text-muted-foreground">
-              <GitBranch className="h-3 w-3 shrink-0" />
-              <MiddleTruncate size="small" variant="secondary" max={45}>
-                {headBranch}
-              </MiddleTruncate>
-              {baseBranch &&
-                baseBranch !== "main" &&
-                baseBranch !== "master" && (
-                  <Pill icon={ArrowRight} tone="muted">
-                    <span title={baseBranch}>
-                      {truncateMiddle(baseBranch, 45)}
-                    </span>
-                  </Pill>
-                )}
-            </div>
-          )}
-          {!merged && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-4 text-muted-foreground">
-              <span className="flex items-center gap-0.5 font-mono">
-                <Text size="small" className="text-green-600">
-                  +{additions}
-                </Text>
-                <Text size="small">/</Text>
-                <Text size="small" className="text-red-600">
-                  -{deletions}
-                </Text>
-              </span>
-              <span className="flex items-center gap-1">
-                <GitCommit className="h-3 w-3" />
-                <Text size="small" variant="secondary">
-                  {commits}
-                </Text>
-              </span>
-              {unresolvedThreadCount != null && unresolvedThreadCount > 0 ? (
+          <div className="mt-0.5 flex items-center gap-3 text-muted-foreground">
+            {!merged && conflict && (
+              <Pill icon={TriangleAlert} tone="red">
+                conflict
+              </Pill>
+            )}
+            {headBranch && (
+              <div className="flex min-w-0 items-center gap-1.5 font-mono">
+                <GitBranch className="h-3 w-3 shrink-0" />
+                <MiddleTruncate size="small" variant="secondary" max={45}>
+                  {headBranch}
+                </MiddleTruncate>
+                {baseBranch &&
+                  baseBranch !== "main" &&
+                  baseBranch !== "master" && (
+                    <Pill icon={ArrowRight} tone="muted">
+                      <span title={baseBranch}>
+                        {truncateMiddle(baseBranch, 45)}
+                      </span>
+                    </Pill>
+                  )}
+              </div>
+            )}
+            {!merged &&
+              (unresolvedThreadCount != null && unresolvedThreadCount > 0 ? (
                 <Pill icon={MessageSquareWarning} tone="amber">
                   {unresolvedThreadCount} open{" "}
                   {unresolvedThreadCount === 1 ? "thread" : "threads"}
                 </Pill>
               ) : (
                 commentCount > 0 && (
-                  <span className="flex items-center gap-1">
+                  <span className="flex shrink-0 items-center gap-1">
                     <MessageSquare className="h-3 w-3" />
                     <Text size="small" variant="secondary">
                       {commentCount}
                     </Text>
                   </span>
                 )
-              )}
-            </div>
-          )}
-          {(() => {
-            const ci = !merged && toCiStatus(ciStatus);
-            return (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                {ci && <StatusBadge status={ci} />}
-                {!merged && conflict && (
-                  <Pill icon={TriangleAlert} tone="red">
-                    conflict
-                  </Pill>
-                )}
-                {!merged && autoMerge && (
-                  <Pill icon={Rocket} tone="green">
-                    auto-merge
-                  </Pill>
-                )}
-                <div className="ml-auto flex items-center gap-3 text-muted-foreground">
-                  {createdAt && (
-                    <span className="flex items-center gap-1">
-                      <Text
-                        size="small"
-                        variant="tertiary"
-                        className="text-[10px]"
-                      >
-                        created
-                      </Text>
-                      <TimeAgo date={createdAt} className="text-[10px]" />
-                    </span>
-                  )}
-                  <span className="flex items-center gap-1">
-                    <Text
-                      size="small"
-                      variant="tertiary"
-                      className="text-[10px]"
-                    >
-                      updated
-                    </Text>
-                    <TimeAgo date={updatedAt} className="text-[10px]" />
-                  </span>
-                </div>
-              </div>
-            );
-          })()}
+              ))}
+            {!merged && autoMerge && (
+              <Pill icon={Rocket} tone="green">
+                auto-merge
+              </Pill>
+            )}
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              <Text size="small" variant="tertiary" className="text-[10px]">
+                updated
+              </Text>
+              <TimeAgo date={updatedAt} className="text-[10px]" />
+            </span>
+          </div>
         </div>
       </div>
     </Card>

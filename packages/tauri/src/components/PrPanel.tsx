@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, GitBranch } from "lucide-react";
+import { ArrowRight, GitBranch, GitCommit } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { type Comment, buildThreads } from "../pr-comment-threads";
@@ -15,6 +15,7 @@ interface PanelPr {
   number: number;
   additions: number;
   deletions: number;
+  commits?: number;
   reviews: { approved: string[]; changesRequested: string[] };
   reviewDecision?: string | null;
   headBranch?: string;
@@ -266,6 +267,12 @@ function OverviewTab({ pr }: { pr: PanelPr }) {
             <span>/</span>
             <span className="text-red-600">-{pr.deletions}</span>
           </span>
+          {pr.commits != null && (
+            <span className="flex items-center gap-1">
+              <GitCommit className="h-3 w-3" />
+              {pr.commits} {pr.commits === 1 ? "commit" : "commits"}
+            </span>
+          )}
         </div>
       </section>
 

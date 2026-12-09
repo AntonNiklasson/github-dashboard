@@ -13,5 +13,10 @@ export function FocusLi({
       ref.current.scrollIntoView({ block: "nearest" });
     }
   }, [focused]);
-  return <li ref={ref}>{children}</li>;
+  // Scroll margin keeps the focus outline and shadow visible at the edges.
+  return (
+    <li ref={ref} className="scroll-my-3">
+      {children}
+    </li>
+  );
 }
