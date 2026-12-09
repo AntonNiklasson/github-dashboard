@@ -18,6 +18,8 @@ export interface BoardHealth {
   message: string;
   updated: number;
   remaining: number | null;
+  limit: number | null;
+  reset: number | null;
 }
 
 export interface Board {

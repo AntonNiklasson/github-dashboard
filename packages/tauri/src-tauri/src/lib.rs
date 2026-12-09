@@ -223,6 +223,8 @@ fn demo_board() -> Board {
         message: "Isolated fixtures · no network or credentials".into(),
         updated: engine::now(),
         remaining: Some(4980),
+        limit: Some(5000),
+        reset: None,
     });
     board
 }

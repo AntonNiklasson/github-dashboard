@@ -107,6 +107,10 @@ pub struct Health {
     pub message: String,
     pub updated: u64,
     pub remaining: Option<u64>,
+    /// GraphQL points per hour for this token, when known.
+    pub limit: Option<u64>,
+    /// Unix seconds when the rate-limit window resets, when known.
+    pub reset: Option<u64>,
 }
 #[derive(Clone, Default, Serialize)]
 pub struct Board {
@@ -120,6 +124,7 @@ pub struct Engine {
     client: Client,
     users: std::collections::HashMap<String, String>,
     budgets: std::collections::HashMap<String, (u64, u64)>,
+    limits: std::collections::HashMap<String, u64>,
 }
 impl Engine {
     pub fn open(path: PathBuf) -> Result<Self> {
@@ -141,6 +146,7 @@ impl Engine {
             client,
             users: Default::default(),
             budgets: Default::default(),
+            limits: Default::default(),
         })
     }
     pub fn default_path() -> PathBuf {
@@ -261,6 +267,8 @@ impl Engine {
                     message: "Cached · connecting".into(),
                     updated,
                     remaining: None,
+                    limit: None,
+                    reset: None,
                 });
             }
         }
@@ -339,6 +347,8 @@ impl Engine {
                         },
                         updated,
                         remaining: Some(remaining),
+                        limit: self.limits.get(&i.fingerprint()).copied(),
+                        reset: self.budgets.get(&i.fingerprint()).map(|b| b.1),
                     });
                 }
                 Err(error) => {
@@ -352,6 +362,8 @@ impl Engine {
                         message: error,
                         updated,
                         remaining: None,
+                        limit: None,
+                        reset: None,
                     });
                 }
             }
@@ -398,6 +410,9 @@ impl Engine {
                     .map(|v| v.timestamp().max(0) as u64)
                     .unwrap_or(now() + 3600);
                 self.budgets.insert(i.fingerprint(), (remaining, reset));
+                if let Some(limit) = data["rateLimit"]["limit"].as_u64() {
+                    self.limits.insert(i.fingerprint(), limit);
+                }
                 for node in data["search"]["nodes"]
                     .as_array()
                     .ok_or("Missing PR list")?
@@ -490,7 +505,7 @@ impl Engine {
         Ok(())
     }
 }
-const SEARCH: &str = r#"query($q:String!,$cursor:String){search(query:$q,type:ISSUE,first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{id number title body url createdAt updatedAt isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles headRefName baseRefName author{login} repository{nameWithOwner autoMergeAllowed} commits(last:1){totalCount nodes{commit{oid statusCheckRollup{state}}}} reviews(last:50){nodes{state author{login}}} reviewThreads(first:100){nodes{isResolved comments{totalCount}}} autoMergeRequest{enabledAt} mergeQueueEntry{id} labels(first:20){nodes{name}} comments{totalCount}}}} rateLimit{remaining resetAt}}"#;
+const SEARCH: &str = r#"query($q:String!,$cursor:String){search(query:$q,type:ISSUE,first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{id number title body url createdAt updatedAt isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles headRefName baseRefName author{login} repository{nameWithOwner autoMergeAllowed} commits(last:1){totalCount nodes{commit{oid statusCheckRollup{state}}}} reviews(last:50){nodes{state author{login}}} reviewThreads(first:100){nodes{isResolved comments{totalCount}}} autoMergeRequest{enabledAt} mergeQueueEntry{id} labels(first:20){nodes{name}} comments{totalCount}}}} rateLimit{limit remaining resetAt}}"#;
 
 #[cfg(test)]
 mod tests {

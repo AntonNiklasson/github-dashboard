@@ -10,6 +10,7 @@ import {
 import { ActionMenu, type Action } from "./components/ActionMenu";
 import { PrList } from "./components/PrList";
 import { PrPanel } from "./components/PrPanel";
+import { RateLimit } from "./components/RateLimit";
 import { WhichKey, type KeyGroup } from "./components/WhichKey";
 import { useChords } from "./use-chords";
 import type { PR } from "./types";
@@ -294,12 +295,16 @@ export function App() {
         </span>
         <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
           {busy && <span>Syncing…</span>}
+          {/* Show only problems per instance; a healthy sync shows nothing. */}
           {!busy &&
-            board?.health.map((h) => (
-              <span key={h.label} title={h.message}>
-                {h.message === "Up to date" ? "✓" : h.message}
-              </span>
-            ))}
+            board?.health
+              .filter((h) => h.message !== "Up to date")
+              .map((h) => (
+                <span key={h.label} title={h.message}>
+                  {h.label}: {h.message}
+                </span>
+              ))}
+          {board && <RateLimit health={board.health} />}
         </span>
       </header>
       {status?.error && (
