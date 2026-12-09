@@ -25,12 +25,7 @@ const sanitizeSchema = {
   ],
   attributes: {
     ...defaultSchema.attributes,
-    "*": [
-      ...(defaultSchema.attributes?.["*"] ?? []),
-      "className",
-      "align",
-      "style",
-    ],
+    "*": [...(defaultSchema.attributes?.["*"] ?? []), "align"],
     img: [
       ...(defaultSchema.attributes?.img ?? []),
       "loading",

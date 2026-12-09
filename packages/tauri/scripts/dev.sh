@@ -15,10 +15,12 @@ if [[ "$(uname)" == "Linux" ]]; then
   sysroot="$HOME/.local/tauri-sysroot"
   if [[ -d "$sysroot/usr/lib/x86_64-linux-gnu" ]]; then
     if [[ ! -f "$sysroot/libwebkit-path-shim.so" ]]; then
+      pkg_flags=$(PKG_CONFIG_PATH="$sysroot/usr/lib/x86_64-linux-gnu/pkgconfig:$sysroot/usr/share/pkgconfig" \
+        PKG_CONFIG_SYSROOT_DIR="$sysroot" \
+        pkg-config --cflags --libs gio-2.0 glib-2.0)
+      read -r -a pkg_args <<< "$pkg_flags"
       gcc -shared -fPIC -O1 "$sysroot/webkit-shim.c" -o "$sysroot/libwebkit-path-shim.so" \
-        "$(PKG_CONFIG_PATH="$sysroot/usr/lib/x86_64-linux-gnu/pkgconfig:$sysroot/usr/share/pkgconfig" \
-           PKG_CONFIG_SYSROOT_DIR="$sysroot" \
-           pkg-config --cflags --libs gio-2.0 glib-2.0)" -ldl
+        "${pkg_args[@]}" -ldl
     fi
     env_args+=("LD_PRELOAD=$sysroot/libwebkit-path-shim.so")
   fi
