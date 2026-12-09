@@ -8,8 +8,8 @@ config.yaml
 pnpm-debug.log*
 .claude/settings.local.json
 .playwright-mcp/
-packages/desktop/release/
-packages/harness/test-results/
-packages/harness/playwright-report/
-packages/harness/desktop-test-results/
-packages/harness/desktop-report/
+
+packages/tauri/src-tauri/target/
+packages/tauri/src-tauri/gen/
+packages/tauri/src-tauri/.cargo/config.toml
+packages/tauri/src-tauri/release/

@@ -3,39 +3,29 @@
   "private": true,
   "packageManager": "pnpm@10.29.3",
   "scripts": {
-    "dev": "mkdir -p .logs && pnpm --filter desktop build && concurrently --kill-others -n server,web,desktop -c blue,green,magenta \"pnpm --filter server dev 2>&1 | tee .logs/server.log\" \"pnpm --filter web dev 2>&1 | tee .logs/web.log\" \"wait-on http://localhost:7200 && pnpm --filter desktop dev 2>&1 | tee .logs/desktop.log\"",
-    "dev:web": "mkdir -p .logs && concurrently --kill-others -n server,web -c blue,green \"pnpm --filter server dev 2>&1 | tee .logs/server.log\" \"pnpm --filter web dev 2>&1 | tee .logs/web.log\"",
-    "demo": "DEMO=1 pnpm dev",
-    "demo:web": "DEMO=1 pnpm dev:web",
-    "build": "pnpm --filter sync build && pnpm --filter cli build && pnpm --filter server build && pnpm --filter web build",
-    "build:desktop": "pnpm build && pnpm --filter desktop build && pnpm --filter desktop package",
-    "lint": "oxlint && pnpm check:boundaries",
+    "dev": "bash packages/tauri/scripts/dev.sh",
+    "demo": "bash packages/tauri/scripts/dev.sh -- --demo",
+    "build": "pnpm --filter tauri-ui tauri build",
+    "build:universal": "pnpm --filter tauri-ui tauri build --target universal-apple-darwin",
+    "build:debug": "pnpm --filter tauri-ui tauri build --debug",
+    "test": "cargo test --manifest-path packages/tauri/src-tauri/Cargo.toml",
+    "check": "cargo fmt --manifest-path packages/tauri/src-tauri/Cargo.toml --check && cargo clippy --manifest-path packages/tauri/src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "typecheck": "pnpm --filter tauri-ui typecheck",
+    "lint": "oxlint",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
-    "typecheck": "pnpm --filter sync build && pnpm -r typecheck",
-    "test": "pnpm --filter sync build && pnpm --filter cli build && pnpm -r test",
-    "prepare": "husky",
-    "cli": "node packages/cli/dist/index.js",
-    "dev:cli": "pnpm --filter cli dev",
-    "scenario": "pnpm --filter web build && pnpm --filter harness scenario",
-    "test:e2e": "pnpm --filter sync build && pnpm --filter web build && pnpm --filter harness test:e2e",
-    "check:boundaries": "node --test scripts/check-boundaries.test.mjs && node scripts/check-boundaries.mjs",
-    "test:desktop": "pnpm build && pnpm --filter desktop build && pnpm --filter harness test:desktop"
+    "prepare": "husky"
   },
   "devDependencies": {
     "@typescript/native-preview": "7.0.0-dev.20260420.1",
-    "concurrently": "^9.1.2",
     "husky": "^9.1.7",
     "oxfmt": "^0.7.0",
     "oxlint": "^0.16.10",
-    "typescript": "^6.0.2",
-    "wait-on": "^8.0.1"
+    "typescript": "^6.0.2"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "better-sqlite3",
-      "esbuild",
-      "electron"
+      "esbuild"
     ]
   }
 }

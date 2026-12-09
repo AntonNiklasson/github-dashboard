@@ -1,46 +1,35 @@
 # GitHub Dashboard
 
-A keyboard-driven dashboard for your GitHub pull requests, review requests and notifications, across multiple GitHub instances (github.com + GitHub Enterprise).
+A keyboard-driven dashboard for your own pull requests across multiple GitHub instances (github.com + GitHub Enterprise), built for a second monitor.
 
 ![Dashboard screenshot](./demo.png)
 
-## Clients
+## Desktop app (Tauri)
 
-There are currently two clients:
+The app is a Tauri 2 project in [`packages/tauri`](packages/tauri/README.md): a Rust sync engine with a SQLite snapshot cache behind the React/Tailwind UI. It focuses on your own open PRs — review requests and notifications are intentionally not fetched.
 
-- **TUI** (`packages/cli`) — terminal UI built on the new sync engine (`packages/sync`, SQLite cache + bulk GraphQL). Browse PRs/reviews/notifications, read descriptions and comments, review diffs and post line comments, toggle draft/auto-merge, approve. Press `?` for keyboard shortcuts.
-- **Web app** (`packages/web` + `packages/server`, optionally wrapped in Electron via `packages/desktop`) — browser dashboard backed by a Hono API adapter to the shared sync engine and SQLite cache. A pre-built macOS app is on the [Releases page](https://github.com/AntonNiklasson/github-dashboard/releases).
-
-## Development
-
-Requires Node 22+ and pnpm. TUI icons need a Nerd Font.
+Install stable Rust and Node 22+ with pnpm, then from the repository root:
 
 ```sh
 pnpm install
 
-pnpm dev:cli           # TUI, restarts on source changes
-pnpm dev:web           # web app: server (:7100) + Vite (:7200)
-pnpm dev               # web app in an Electron window
+pnpm dev              # dev window with hot-reloading UI
+pnpm demo             # isolated sample board, no credentials or network
+pnpm build            # release .app/.dmg for this machine's arch
+pnpm build:universal  # release .app/.dmg for Apple Silicon + Intel
+pnpm build:debug      # debug bundle, faster to build
+pnpm test             # Rust engine tests
 ```
 
-Other useful commands:
+The window opens at 800×800 (min 360×400) — drag it to the second monitor. It reads the same `~/.config/github-dashboard/config.yml` as before and keeps its own SQLite cache at `~/.cache/github-dashboard/tauri.sqlite`. Refresh runs every minute; cached cards stay visible through network failures. Tokens are never persisted to SQLite or included in errors.
 
-```sh
-pnpm cli tui --demo    # TUI with sample data; no config or network (after `pnpm build`)
-pnpm typecheck
-pnpm test
-pnpm lint
-pnpm fmt:check
-```
-
-The CLI also has non-interactive commands for scripting (after `pnpm build`): `pnpm --silent cli once --json`, `pnpm --silent cli list --json` (offline, reads the cache) and `pnpm cli watch`. They accept `--instance` and `--kind` (`prs`, `reviews`, `notifications`).
+The app is keyboard-only. Press Enter to inspect a PR: overview, comments and file patches, with approve, draft/ready and squash auto-merge as explicit actions. `j`/`k` move selection, `o` opens the PR in the browser, `r` refreshes, `i` cycles instances, `t` opens a T3 Code rebase thread, `y` opens the yank menu, `?` opens the action menu, `⌘+`/`⌘-` zoom. GitHub Enterprise hosts are supported.
 
 ## Configuration
 
-Both clients read `~/.config/github-dashboard/config.yml` (honors `$XDG_CONFIG_HOME`):
+Reads `~/.config/github-dashboard/config.yml` (honors `$XDG_CONFIG_HOME`):
 
 ```yaml
-theme: system # web app only: system | light | dark
 instances: # one or more
   - domain: github.com
     token: ghp_...
@@ -50,18 +39,16 @@ instances: # one or more
 ```
 
 - **domain** — `github.com` or a GHES host. A bare host, URL or full API base all work.
-- **token** — personal access token with `repo` and `notifications` scopes ([create one for github.com](https://github.com/settings/tokens/new?scopes=repo,notifications&description=GitHub%20Dashboard)).
+- **token** — personal access token with the `repo` scope ([create one for github.com](https://github.com/settings/tokens/new?scopes=repo&description=GitHub%20Dashboard)).
 - **label** — optional display name. Defaults to the domain.
 
-TUI state lives in XDG dirs and is safe to delete:
+## Development
 
-- `~/.cache/github-dashboard/cache.sqlite` — sync cache
-- `~/.local/state/github-dashboard/tui.json` — last view, instance and sorting
+```sh
+pnpm typecheck      # frontend TypeScript
+pnpm lint           # oxlint
+pnpm fmt:check      # oxfmt
+pnpm check          # cargo fmt --check + clippy
+```
 
-### Desktop/web sync engine scope
-
-The desktop and web clients use `packages/sync` for all GitHub access, including authentication, list synchronization, comments and file diffs. Supported writes are approval, draft/ready toggling, auto-merge toggling and notification dismissal. Direct merge/close, title editing, CI reruns, posting conversation comments, closed-PR search, colleague browsing, and detailed commit/check lists are currently unavailable; use “Open in browser” for those operations. The local Hono HTTP API remains the renderer transport, but owns no GitHub client or live cache.
-
-### Repeatable feedback loop
-
-Run `pnpm scenario` to develop against a controllable local GitHub simulator, or `pnpm test:e2e` to check queue transitions in Chromium through the real sync engine and SQLite cache. Both use disposable configuration and fake credentials. See [the harness guide](packages/harness/README.md) for setup, controls, and failure artifacts.
+Bundles land in `packages/tauri/src-tauri/target/<release|debug>/bundle/` (`target/universal-apple-darwin/release/bundle/` for universal builds).
