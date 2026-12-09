@@ -7,10 +7,10 @@ The desktop dashboard, rebuilt on Tauri 2: a Rust sync engine (`src-tauri/`) beh
 From the repository root:
 
 ```sh
-pnpm dev:tauri      # vite dev server + Tauri window, hot-reloading UI
-pnpm demo:tauri     # isolated fixture board, no credentials or network
-pnpm build:tauri    # release bundle (macOS: .app / .dmg)
-pnpm test:tauri     # Rust engine tests
+pnpm dev           # vite dev server + Tauri window, hot-reloading UI
+pnpm demo          # isolated fixture board, no credentials or network
+pnpm build         # release bundle (macOS: .app / .dmg)
+pnpm test          # Rust engine tests
 ```
 
 The window opens at 640×900 (min 360×400) for a second monitor. It reads the same `$XDG_CONFIG_HOME/github-dashboard/config.yml` as the other clients and never writes configuration.

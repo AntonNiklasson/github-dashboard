@@ -12,8 +12,8 @@ Close the loop before declaring done. Available tools:
 - `pnpm typecheck` — frontend TS
 - `pnpm lint` — oxlint
 - `pnpm fmt:check` — oxfmt
-- `pnpm demo:tauri` — isolated fixture board; no credentials or network. Use this for visual/interaction checks instead of touching real config.
-- `pnpm dev:tauri` — vite dev server + Tauri window, hot-reloading frontend.
+- `pnpm demo` — isolated fixture board; no credentials or network. Use this for visual/interaction checks instead of touching real config.
+- `pnpm dev` — vite dev server + Tauri window, hot-reloading frontend.
 
 The pre-commit hook runs lint, fmt:check, typecheck and `pnpm test` — keep commits small so this stays fast.
 

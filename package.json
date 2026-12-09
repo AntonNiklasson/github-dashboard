@@ -4,27 +4,17 @@
   "packageManager": "pnpm@10.29.3",
   "scripts": {
     "dev": "bash packages/tauri/scripts/dev.sh",
-    "dev:web": "mkdir -p .logs && concurrently --kill-others -n server,web -c blue,green \"pnpm --filter server dev 2>&1 | tee .logs/server.log\" \"pnpm --filter web dev 2>&1 | tee .logs/web.log\"",
     "demo": "bash packages/tauri/scripts/dev.sh -- --demo",
-    "demo:web": "DEMO=1 pnpm dev:web",
-    "build": "pnpm build:tauri",
-    "build:desktop": "sh packages/native/scripts/package.sh",
+    "build": "pnpm --filter tauri-ui tauri build",
+    "build:universal": "pnpm --filter tauri-ui tauri build --target universal-apple-darwin",
+    "build:debug": "pnpm --filter tauri-ui tauri build --debug",
+    "test": "cargo test --manifest-path packages/tauri/src-tauri/Cargo.toml",
+    "check": "cargo fmt --manifest-path packages/tauri/src-tauri/Cargo.toml --check && cargo clippy --manifest-path packages/tauri/src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "typecheck": "pnpm --filter tauri-ui typecheck",
     "lint": "oxlint",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
-    "typecheck": "pnpm --filter tauri-ui typecheck",
-    "test": "cd packages/tauri/src-tauri && cargo test",
-    "prepare": "husky",
-    "dev:native": "sh packages/native/scripts/run.sh",
-    "demo:native": "sh packages/native/scripts/run.sh --demo",
-    "build:native": "sh packages/native/scripts/package.sh",
-    "dev:electron": "mkdir -p .logs && pnpm --filter desktop build && concurrently --kill-others -n server,web,desktop -c blue,green,magenta \"pnpm --filter server dev 2>&1 | tee .logs/server.log\" \"pnpm --filter web dev 2>&1 | tee .logs/web.log\" \"wait-on http://localhost:7200 && pnpm --filter desktop dev 2>&1 | tee .logs/desktop.log\"",
-    "demo:electron": "DEMO=1 pnpm dev:electron",
-    "build:electron": "pnpm build && pnpm --filter desktop build && pnpm --filter desktop package",
-    "dev:tauri": "pnpm --filter tauri-ui tauri dev",
-    "demo:tauri": "pnpm --filter tauri-ui tauri dev -- -- --demo",
-    "build:tauri": "pnpm --filter tauri-ui tauri build",
-    "test:tauri": "cargo test --manifest-path packages/tauri/src-tauri/Cargo.toml"
+    "prepare": "husky"
   },
   "devDependencies": {
     "@typescript/native-preview": "7.0.0-dev.20260420.1",
@@ -35,9 +25,7 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "better-sqlite3",
-      "esbuild",
-      "electron"
+      "esbuild"
     ]
   }
 }
