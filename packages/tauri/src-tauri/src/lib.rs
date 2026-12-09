@@ -9,6 +9,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 struct App {
     engine: Mutex<Option<Engine>>,
+    // Second SQLite connection for cache reads. The sync thread holds `engine`
+    // during network calls; reads through `reader` don't wait for it (WAL).
+    reader: Mutex<Option<Engine>>,
     demo: bool,
 }
 
@@ -20,6 +23,17 @@ impl App {
         let mut guard = self.engine.lock().unwrap();
         let engine = guard
             .as_mut()
+            .ok_or_else(|| "Sync engine unavailable".to_string())?;
+        f(engine)
+    }
+
+    fn with_reader<T>(
+        &self,
+        f: impl FnOnce(&Engine) -> std::result::Result<T, String>,
+    ) -> std::result::Result<T, String> {
+        let guard = self.reader.lock().unwrap();
+        let engine = guard
+            .as_ref()
             .ok_or_else(|| "Sync engine unavailable".to_string())?;
         f(engine)
     }
@@ -75,7 +89,7 @@ async fn board(app: State<'_, App>, fresh: bool) -> Result<Value, String> {
     if fresh {
         sync_and_emit(app.inner())?;
     }
-    let board = app.with_engine(|engine| {
+    let board = app.with_reader(|engine| {
         let config = engine::config()?;
         Ok::<Board, String>(engine.cached(&config))
     })?;
@@ -245,7 +259,11 @@ pub fn run() {
         .setup(move |app| {
             if !demo {
                 match Engine::open(Engine::default_path()) {
-                    Ok(engine) => *app.state::<App>().engine.lock().unwrap() = Some(engine),
+                    Ok(engine) => {
+                        let state = app.state::<App>();
+                        *state.engine.lock().unwrap() = Some(engine);
+                        *state.reader.lock().unwrap() = Engine::open(Engine::default_path()).ok();
+                    }
                     Err(error) => {
                         let _ = app.handle().emit("sync-error", error);
                     }
@@ -262,6 +280,7 @@ pub fn run() {
         })
         .manage(App {
             engine: Mutex::new(None),
+            reader: Mutex::new(None),
             demo,
         })
         .invoke_handler(tauri::generate_handler![
