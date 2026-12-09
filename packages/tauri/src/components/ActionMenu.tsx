@@ -18,10 +18,16 @@ export function ActionMenu({ actions, onClose }: Props) {
   const [focusIdx, setFocusIdx] = useState(0);
   const [confirming, setConfirming] = useState<Action | null>(null);
   const [loading, setLoading] = useState(false);
+  const runningRef = useRef(false);
   const confirmTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (runningRef.current) {
+        e.preventDefault();
+        return;
+      }
+
       if (confirming) {
         if (e.key === "y" || e.key === "Enter") {
           e.preventDefault();
@@ -90,6 +96,8 @@ export function ActionMenu({ actions, onClose }: Props) {
   }, [actions, focusIdx, confirming, onClose]);
 
   async function runAction(action: Action) {
+    if (runningRef.current) return;
+    runningRef.current = true;
     setLoading(true);
     try {
       await action.onSelect();
@@ -102,7 +110,9 @@ export function ActionMenu({ actions, onClose }: Props) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-      onClick={onClose}
+      onClick={() => {
+        if (!runningRef.current) onClose();
+      }}
     >
       <Card
         className="w-full max-w-xs p-2"
