@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyGroup } from "./components/WhichKey";
 
-const POPUP_DELAY = 1500; // ms before showing which-key popup
-const CHORD_TIMEOUT = 1500; // ms before chord expires
+const POPUP_DELAY = 300; // ms before showing which-key popup
 
 export function useChords(groups: KeyGroup[], paused: boolean) {
   const [activeGroup, setActiveGroup] = useState<KeyGroup | null>(null);
@@ -45,8 +44,7 @@ export function useChords(groups: KeyGroup[], paused: boolean) {
           () => setShowPopup(true),
           POPUP_DELAY,
         );
-        // Auto-cancel after timeout
-        chordTimerRef.current = setTimeout(cancel, CHORD_TIMEOUT);
+        // No timeout: the chord stays open until a key or Escape.
         return true;
       }
 

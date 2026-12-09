@@ -10,6 +10,8 @@ import {
 import { ActionMenu, type Action } from "./components/ActionMenu";
 import { PrList } from "./components/PrList";
 import { PrPanel } from "./components/PrPanel";
+import { WhichKey, type KeyGroup } from "./components/WhichKey";
+import { useChords } from "./use-chords";
 import type { PR } from "./types";
 
 interface FocusedItem {
@@ -29,13 +31,21 @@ export function App() {
   const [selected, setSelected] = useState<FocusedItem | null>(null);
   const [actionMenu, setActionMenu] = useState<FocusedItem | null>(null);
   const [togglingDraftId, setTogglingDraftId] = useState<PR["id"]>();
+  // null shows all instances; otherwise the label of the one instance shown.
+  const [activeInstance, setActiveInstance] = useState<string | null>(null);
+
+  const instanceLabels = useMemo(
+    () => status?.instances.map((i) => i.label) ?? [],
+    [status],
+  );
 
   const prs = useMemo(() => {
     if (!board) return [];
     return board.items
+      .filter((item) => !activeInstance || item.label === activeInstance)
       .map((item) => normalizePr(item, item.instance, item.label))
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  }, [board]);
+  }, [board, activeInstance]);
 
   const itemsByKey = useMemo(() => {
     const map = new Map<string, BoardItem>();
@@ -97,6 +107,64 @@ export function App() {
     }
   }, []);
 
+  const cycleInstance = useCallback(() => {
+    const order = [null, ...instanceLabels];
+    const next = order[(order.indexOf(activeInstance) + 1) % order.length];
+    setActiveInstance(next ?? null);
+    setFocusIndex(0);
+  }, [instanceLabels, activeInstance]);
+
+  const openInT3 = useCallback((pr: PR) => {
+    openUrl(t3RebaseLink(pr)).catch((err: unknown) =>
+      setMessage(`Could not open T3 Code: ${String(err)}`),
+    );
+  }, []);
+
+  const yank = useCallback((label: string, text: string, html?: string) => {
+    const items: Record<string, Blob> = {
+      "text/plain": new Blob([text], { type: "text/plain" }),
+    };
+    if (html) items["text/html"] = new Blob([html], { type: "text/html" });
+    navigator.clipboard
+      .write([new ClipboardItem(items)])
+      .then(() => setMessage(`Copied ${label}`))
+      .catch((err: unknown) => setMessage(`Copy failed: ${String(err)}`));
+  }, []);
+
+  const yankGroup = useMemo((): KeyGroup => {
+    const target = () => (selected ?? focusedItem(focusIndex))?.pr;
+    const bind = (
+      key: string,
+      label: string,
+      make: (pr: PR) => [string, string?],
+    ) => ({
+      key,
+      label,
+      action: () => {
+        const pr = target();
+        if (pr) yank(label, ...make(pr));
+      },
+    });
+    return {
+      prefix: "y",
+      label: "Yank",
+      bindings: [
+        bind("r", "review request", reviewRequest),
+        bind("b", "branch", (pr) => [pr.headBranch]),
+        bind("n", "number", (pr) => [`#${pr.number}`]),
+        bind("u", "url", (pr) => [pr.url]),
+        bind("t", "title", (pr) => [pr.title]),
+        bind("m", "markdown link", (pr) => [
+          `[${pr.title}](${pr.url})`,
+          `<a href="${escapeHtml(pr.url)}">${escapeHtml(pr.title)}</a>`,
+        ]),
+        bind("c", "checkout command", (pr) => [`gh pr checkout ${pr.url}`]),
+      ],
+    };
+  }, [selected, focusIndex, focusedItem, yank]);
+
+  const chords = useChords([yankGroup], actionMenu != null);
+
   const actionsFor = useCallback(
     ({ item, pr }: FocusedItem): Action[] => [
       {
@@ -133,13 +201,27 @@ export function App() {
         key: "o",
         onSelect: () => openUrl(pr.url),
       },
+      {
+        label: "Rebase in T3 Code",
+        key: "t",
+        onSelect: () => openInT3(pr),
+      },
+      {
+        label: "Switch instance",
+        key: "i",
+        onSelect: cycleInstance,
+      },
     ],
-    [runAction],
+    [runAction, cycleInstance, openInT3],
   );
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
+      if (chords.handleKey(e.key)) {
+        e.preventDefault();
+        return;
+      }
       switch (e.key) {
         case "j":
         case "ArrowDown":
@@ -163,6 +245,16 @@ export function App() {
           e.preventDefault();
           break;
         }
+        case "t": {
+          const item = selected ?? focusedItem(focusIndex);
+          if (item) openInT3(item.pr);
+          e.preventDefault();
+          break;
+        }
+        case "i":
+          cycleInstance();
+          e.preventDefault();
+          break;
         case "r":
           refresh(true);
           e.preventDefault();
@@ -179,16 +271,26 @@ export function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [prs.length, focusIndex, focusedItem, selected, actionMenu, refresh]);
+  }, [
+    prs.length,
+    focusIndex,
+    focusedItem,
+    selected,
+    actionMenu,
+    refresh,
+    cycleInstance,
+  ]);
 
+  // Keyboard-only app: block all pointer input except the header drag region.
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <header className="flex items-center gap-2 border-b px-4 py-2">
+    <div className="pointer-events-none flex h-dvh flex-col bg-background text-foreground select-none">
+      <header
+        data-tauri-drag-region
+        className="flex h-10 shrink-0 items-center gap-2 border-b bg-background pr-4 pl-24 pointer-events-auto"
+      >
         <h1 className="text-sm font-semibold">My Work</h1>
         <span className="text-xs text-muted-foreground">
-          {status
-            ? status.instances.map((i) => i.label).join(" · ")
-            : "Loading…"}
+          {status ? (activeInstance ?? instanceLabels.join(" · ")) : "Loading…"}
         </span>
         <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
           {busy && <span>Syncing…</span>}
@@ -206,7 +308,7 @@ export function App() {
       {message && (
         <p className="px-4 py-2 text-sm text-muted-foreground">{message}</p>
       )}
-      <main className="px-3 pb-8">
+      <main className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-8">
         <PrList
           prs={prs}
           focusIndex={focusIndex}
@@ -224,6 +326,9 @@ export function App() {
           />
         </div>
       )}
+      {chords.showPopup && chords.activeGroup && (
+        <WhichKey group={chords.activeGroup} onClose={chords.cancel} />
+      )}
       {actionMenu && (
         <ActionMenu
           actions={actionsFor(actionMenu)}
@@ -232,4 +337,42 @@ export function App() {
       )}
     </div>
   );
+}
+
+// Deep link that opens a new T3 Code thread on the PR with a prefilled prompt.
+function t3RebaseLink(pr: PR): string {
+  const base = pr.baseBranch ?? "the base branch";
+  const prompt = [
+    `Rebase ${pr.url} onto the latest \`${base}\`.`,
+    "Resolve any conflicts, run typecheck and tests,",
+    "then push with --force-with-lease.",
+  ].join(" ");
+  // T3 Code reads only github.com PR URLs. For other hosts (GitHub
+  // Enterprise), send the prompt alone; it already holds the PR URL.
+  const onGithubCom = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(
+    pr.url,
+  );
+  const params = new URLSearchParams(
+    onGithubCom ? { pr: pr.url, prompt } : { prompt },
+  );
+  return `t3code://new?${params.toString()}`;
+}
+
+// Same format as the review-request script: title link, then a stats line.
+function reviewRequest(pr: PR): [string, string] {
+  const plural = (n: number, word: string) =>
+    `${n} ${word}${n === 1 ? "" : "s"}`;
+  const stats = `+${pr.additions}/−${pr.deletions} · ${plural(pr.commits, "commit")} · ${plural(pr.changedFiles, "file")} changed`;
+  return [
+    `[${pr.title}](${pr.url})\n${stats}`,
+    `<a href="${escapeHtml(pr.url)}">${escapeHtml(pr.title)}</a><br>${escapeHtml(stats)}`,
+  ];
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }

@@ -490,7 +490,7 @@ impl Engine {
         Ok(())
     }
 }
-const SEARCH: &str = r#"query($q:String!,$cursor:String){search(query:$q,type:ISSUE,first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{id number title body url createdAt updatedAt isDraft mergeable mergeStateStatus reviewDecision additions deletions headRefName baseRefName author{login} repository{nameWithOwner autoMergeAllowed} commits(last:1){totalCount nodes{commit{oid statusCheckRollup{state}}}} reviews(last:50){nodes{state author{login}}} reviewThreads(first:100){nodes{isResolved comments{totalCount}}} autoMergeRequest{enabledAt} mergeQueueEntry{id} labels(first:20){nodes{name}} comments{totalCount}}}} rateLimit{remaining resetAt}}"#;
+const SEARCH: &str = r#"query($q:String!,$cursor:String){search(query:$q,type:ISSUE,first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{... on PullRequest{id number title body url createdAt updatedAt isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles headRefName baseRefName author{login} repository{nameWithOwner autoMergeAllowed} commits(last:1){totalCount nodes{commit{oid statusCheckRollup{state}}}} reviews(last:50){nodes{state author{login}}} reviewThreads(first:100){nodes{isResolved comments{totalCount}}} autoMergeRequest{enabledAt} mergeQueueEntry{id} labels(first:20){nodes{name}} comments{totalCount}}}} rateLimit{remaining resetAt}}"#;
 
 #[cfg(test)]
 mod tests {

@@ -46,6 +46,7 @@ interface RawPrNode {
   reviewDecision: string | null;
   additions: number;
   deletions: number;
+  changedFiles?: number;
   headRefName: string;
   baseRefName: string;
   author?: { login: string } | null;
@@ -311,6 +312,7 @@ export function normalizePr(
       .length,
     additions: n.additions,
     deletions: n.deletions,
+    changedFiles: n.changedFiles ?? 0,
     commits: n.commits.totalCount,
     commentCount: n.comments.totalCount + reviewCommentCount,
     labels: n.labels.nodes.map((l) => l.name),

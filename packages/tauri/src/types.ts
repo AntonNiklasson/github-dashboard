@@ -29,6 +29,7 @@ export interface PR {
   unresolvedThreadCount?: number;
   additions: number;
   deletions: number;
+  changedFiles: number;
   commits: number;
   commentCount: number;
   labels: string[];

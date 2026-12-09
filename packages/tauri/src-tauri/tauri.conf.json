@@ -13,11 +13,18 @@
     "windows": [
       {
         "title": "GitHub Dashboard",
-        "width": 640,
-        "height": 900,
+        "width": 800,
+        "height": 800,
         "minWidth": 360,
         "minHeight": 400,
-        "resizable": true
+        "resizable": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 14,
+          "y": 20
+        },
+        "zoomHotkeysEnabled": true
       }
     ],
     "security": {

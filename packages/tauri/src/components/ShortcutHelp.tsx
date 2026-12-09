@@ -13,7 +13,7 @@ const sections: { title: string; shortcuts: [string, string][] }[] = [
       ["h / l or \u2190 / \u2192", "Move between columns"],
       ["g g", "Jump to top"],
       ["g G", "Jump to bottom"],
-      ["Tab", "Switch instance tab"],
+      ["i", "Cycle instances (all → each)"],
     ],
   },
   {
