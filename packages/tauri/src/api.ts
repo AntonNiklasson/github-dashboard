@@ -290,7 +290,7 @@ export function normalizePr(
     0,
   );
   return {
-    id: n.number,
+    id: n.id,
     number: n.number,
     title: n.title,
     body: n.body ?? "",

@@ -51,7 +51,7 @@ export function App() {
   const itemsByKey = useMemo(() => {
     const map = new Map<string, BoardItem>();
     for (const item of board?.items ?? []) {
-      map.set(`${item.instance}:${item.data.number}`, item);
+      map.set(`${item.instance}:${item.data.id}`, item);
     }
     return map;
   }, [board]);
@@ -92,7 +92,7 @@ export function App() {
     (index: number): FocusedItem | null => {
       const pr = prs[index];
       if (!pr) return null;
-      const item = itemsByKey.get(`${pr.instanceId}:${pr.number}`);
+      const item = itemsByKey.get(`${pr.instanceId}:${pr.id}`);
       return item ? { pr, item } : null;
     },
     [prs, itemsByKey],
