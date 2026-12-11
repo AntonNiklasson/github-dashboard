@@ -62,6 +62,8 @@ jobs:
         with:
           workspaces: packages/tauri/src-tauri
 
+      - run: pnpm test
+
       # CI=true skips the Finder styling step in the dmg script.
       - run: pnpm build
         env:
