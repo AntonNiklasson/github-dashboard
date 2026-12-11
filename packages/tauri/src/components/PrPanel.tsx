@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, GitBranch, GitCommit } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { type Comment, buildThreads } from "../pr-comment-threads";
 import { MarkdownBody } from "./MarkdownBody";
@@ -50,12 +50,19 @@ export function PrPanel({
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [closing, setClosing] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
 
-  const requestClose = () => {
+  const requestClose = useCallback(() => {
     if (closing) return;
     setClosing(true);
-    setTimeout(onClose, ANIM_MS);
-  };
+    closeTimerRef.current = setTimeout(onClose, ANIM_MS);
+  }, [closing, onClose]);
+
+  useEffect(() => {
+    return () => clearTimeout(closeTimerRef.current);
+  }, []);
 
   const {
     data: diff,
@@ -92,11 +99,13 @@ export function PrPanel({
       }
       if (e.key === ".") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         onOpenActionMenu();
         return;
       }
       if (e.key === "l" || e.key === "ArrowRight") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         setActiveTab((cur) => {
           const idx = tabs.findIndex((t) => t.id === cur);
           return tabs[(idx + 1) % tabs.length].id;
@@ -105,6 +114,7 @@ export function PrPanel({
       }
       if (e.key === "h" || e.key === "ArrowLeft") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         setActiveTab((cur) => {
           const idx = tabs.findIndex((t) => t.id === cur);
           return tabs[(idx - 1 + tabs.length) % tabs.length].id;
@@ -113,18 +123,20 @@ export function PrPanel({
       }
       if (e.key === "j" || e.key === "ArrowDown") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         scrollRef.current?.scrollBy({ top: 80 });
         return;
       }
       if (e.key === "k" || e.key === "ArrowUp") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         scrollRef.current?.scrollBy({ top: -80 });
       }
     };
     window.addEventListener("keydown", handler, { capture: true });
     return () =>
       window.removeEventListener("keydown", handler, { capture: true });
-  }, [closing, actionMenuOpen]);
+  }, [actionMenuOpen, onOpenActionMenu, requestClose]);
 
   return (
     <div className="fixed inset-x-0 bottom-0 top-[var(--ghd-header-h,3rem)] z-40 flex">
@@ -144,23 +156,9 @@ export function PrPanel({
                 {pr.repo}#{pr.number}
               </p>
             </div>
-            <button
-              onClick={requestClose}
-              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <svg
-                className="h-4 w-4"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M18 6L6 18" />
-                <path d="M6 6l12 12" />
-              </svg>
-            </button>
+            <kbd className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              Esc
+            </kbd>
           </div>
 
           {/* Tabs */}
@@ -168,13 +166,12 @@ export function PrPanel({
             {tabs.map((tab) => {
               const count = tabCounts[tab.id];
               return (
-                <button
+                <span
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
                   className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     activeTab === tab.id
                       ? "bg-foreground text-background"
-                      : "text-muted-foreground hover:bg-muted"
+                      : "text-muted-foreground"
                   }`}
                 >
                   {tab.label}
@@ -189,7 +186,7 @@ export function PrPanel({
                       {count}
                     </span>
                   )}
-                </button>
+                </span>
               );
             })}
           </div>

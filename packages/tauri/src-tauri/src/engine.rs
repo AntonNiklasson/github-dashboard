@@ -53,21 +53,22 @@ impl Instance {
         )
     }
 }
-pub fn config_path() -> String {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|p| p.join(".config")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("github-dashboard/config.yml")
-        .to_string_lossy()
-        .into_owned()
-}
-pub fn config() -> Result<Config> {
+fn config_file_path() -> Result<PathBuf> {
     let root = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|p| p.join(".config")))
         .ok_or("No home directory")?;
-    let text = std::fs::read_to_string(root.join("github-dashboard/config.yml"))
+    Ok(root.join("github-dashboard/config.yml"))
+}
+pub fn config_path() -> String {
+    config_file_path()
+        .unwrap_or_else(|_| std::env::temp_dir().join("github-dashboard/config.yml"))
+        .to_string_lossy()
+        .into_owned()
+}
+pub fn config() -> Result<Config> {
+    let path = config_file_path()?;
+    let text = std::fs::read_to_string(&path)
         .map_err(|_| "Cannot read ~/.config/github-dashboard/config.yml")?;
     let config: Config = serde_yaml::from_str(&text)
         .map_err(|_| "Invalid configuration YAML (source hidden to protect credentials)")?;
@@ -100,6 +101,228 @@ impl Item {
             .as_str()
             .unwrap_or("")
     }
+    fn pr_coords(&self) -> Result<(&str, u64)> {
+        let repo = self.repo();
+        let mut parts = repo.split('/');
+        let valid_seg = |s: &str| {
+            !s.is_empty()
+                && s != "."
+                && s != ".."
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
+        let valid_repo = matches!(
+            (parts.next(), parts.next(), parts.next()),
+            (Some(owner), Some(name), None) if valid_seg(owner) && valid_seg(name)
+        );
+        if !valid_repo {
+            return Err("Invalid repository name on PR item".into());
+        }
+        let number = self.data["number"]
+            .as_u64()
+            .filter(|&n| n > 0)
+            .ok_or("Invalid PR number on PR item")?;
+        Ok((repo, number))
+    }
+}
+
+fn send_request(
+    client: &Client,
+    endpoint: Option<&str>,
+    instance: &Instance,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value> {
+    let url = if let Some(base) = endpoint {
+        format!("{base}/{path}")
+    } else if path == "graphql" {
+        if instance.host() == "github.com" {
+            "https://api.github.com/graphql".into()
+        } else {
+            format!("https://{}/api/graphql", instance.host())
+        }
+    } else {
+        format!("{}/{}", instance.api(), path)
+    };
+    let mut request = client
+        .request(method, &url)
+        .bearer_auth(&instance.token)
+        .header("Accept", "application/vnd.github+json");
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let response = request
+        .send()
+        .map_err(|_| "Network request failed or timed out".to_string())?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!(
+            "GitHub HTTP {}{}",
+            status.as_u16(),
+            if status.as_u16() == 403 || status.as_u16() == 429 {
+                " — rate limited or access denied; retry next cycle"
+            } else {
+                ""
+            }
+        ));
+    }
+    if status.as_u16() == 204 || status.as_u16() == 205 {
+        return Ok(Value::Null);
+    }
+    let value: Value = response
+        .json()
+        .map_err(|_| "Invalid GitHub response".to_string())?;
+    if let Some(errors) = value.get("errors") {
+        let detail = errors
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty());
+        return Err(match detail {
+            Some(msg) => {
+                let truncated: String = msg.chars().take(200).collect();
+                format!("GitHub GraphQL error: {truncated}")
+            }
+            None => {
+                "GitHub GraphQL request failed (permissions or unsupported server fields)".into()
+            }
+        });
+    }
+    Ok(value)
+}
+
+fn preferred_merge_method(pr: &Value) -> &'static str {
+    let repo = &pr["base"]["repo"];
+    if repo["allow_squash_merge"].as_bool() != Some(false) {
+        "SQUASH"
+    } else if repo["allow_merge_commit"].as_bool() == Some(true) {
+        "MERGE"
+    } else if repo["allow_rebase_merge"].as_bool() == Some(true) {
+        "REBASE"
+    } else {
+        "SQUASH"
+    }
+}
+
+struct FetchOutcome {
+    result: Result<(Vec<Item>, u64)>,
+    user: Option<String>,
+    budget: Option<(u64, u64)>,
+    limit: Option<u64>,
+}
+
+fn fetch_instance(
+    client: &Client,
+    endpoint: Option<&str>,
+    i: &Instance,
+    cached_user: Option<&str>,
+    cached_budget: Option<(u64, u64)>,
+) -> FetchOutcome {
+    let mut outcome = FetchOutcome {
+        result: Ok((vec![], u64::MAX)),
+        user: None,
+        budget: None,
+        limit: None,
+    };
+    if let Some((remaining, reset)) = cached_budget
+        && remaining < 200
+        && now() < reset
+    {
+        outcome.result = Err(format!(
+            "Rate limit paused · retry in {} minutes",
+            (reset - now()).div_ceil(60)
+        ));
+        return outcome;
+    }
+    let login = if let Some(user) = cached_user {
+        user.to_owned()
+    } else {
+        match send_request(client, endpoint, i, Method::GET, "user", None).and_then(|u| {
+            u["login"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "Missing authenticated username".to_string())
+        }) {
+            Ok(login) => {
+                outcome.user = Some(login.clone());
+                login
+            }
+            Err(e) => {
+                outcome.result = Err(e);
+                return outcome;
+            }
+        }
+    };
+    let mut items = vec![];
+    let mut remaining = u64::MAX;
+    for qualifier in ["author"] {
+        let mut cursor = Value::Null;
+        loop {
+            let data = match send_request(
+                client,
+                endpoint,
+                i,
+                Method::POST,
+                "graphql",
+                Some(json!({
+                    "query": SEARCH,
+                    "variables": {"q": format!("{qualifier}:{login} type:pr state:open"), "cursor": cursor}
+                })),
+            ) {
+                Ok(v) => v["data"].clone(),
+                Err(e) => {
+                    outcome.result = Err(e);
+                    return outcome;
+                }
+            };
+            remaining = data["rateLimit"]["remaining"].as_u64().unwrap_or(0);
+            let reset = data["rateLimit"]["resetAt"]
+                .as_str()
+                .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+                .map(|v| v.timestamp().max(0) as u64)
+                .unwrap_or(now() + 3600);
+            outcome.budget = Some((remaining, reset));
+            if let Some(limit) = data["rateLimit"]["limit"].as_u64() {
+                outcome.limit = Some(limit);
+            }
+            let Some(nodes) = data["search"]["nodes"].as_array() else {
+                outcome.result = Err("Missing PR list".into());
+                return outcome;
+            };
+            for node in nodes {
+                if node.get("id").is_some() {
+                    items.push(Item {
+                        instance: i.host(),
+                        label: i.label(),
+                        data: node.clone(),
+                    });
+                }
+            }
+            if data["search"]["pageInfo"]["hasNextPage"] != true {
+                break;
+            }
+            if remaining < 200 {
+                outcome.result = Err("Rate limit reserve reached; keeping cached snapshot".into());
+                return outcome;
+            }
+            let next = data["search"]["pageInfo"]["endCursor"].clone();
+            if next.is_null() || next == cursor || items.len() >= 10_000 {
+                outcome.result =
+                    Err("Invalid or excessive GitHub pagination; keeping cache".into());
+                return outcome;
+            }
+            cursor = next;
+        }
+        if remaining < 200 {
+            outcome.result = Err("Rate limit reserve reached; keeping cached snapshot".into());
+            return outcome;
+        }
+    }
+    outcome.result = Ok((items, remaining));
+    outcome
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Health {
@@ -132,7 +355,7 @@ impl Engine {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let db = Connection::open(path).map_err(|e| e.to_string())?;
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS snapshots(host TEXT PRIMARY KEY, credential TEXT NOT NULL, payload TEXT NOT NULL, updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS dismissed(key TEXT PRIMARY KEY, updated TEXT NOT NULL);").map_err(|e| e.to_string())?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS snapshots(host TEXT PRIMARY KEY, credential TEXT NOT NULL, payload TEXT NOT NULL, updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS dismissed(key TEXT PRIMARY KEY, updated TEXT NOT NULL);").map_err(|e| e.to_string())?;
         let client = Client::builder()
             .user_agent("github-dashboard-rust")
             .timeout(Duration::from_secs(20))
@@ -156,6 +379,16 @@ impl Engine {
             .unwrap_or_else(std::env::temp_dir)
             .join("github-dashboard/tauri.sqlite")
     }
+    fn test_endpoint(&self) -> Option<&str> {
+        #[cfg(test)]
+        {
+            self.endpoint.as_deref()
+        }
+        #[cfg(not(test))]
+        {
+            None
+        }
+    }
     pub fn request(
         &self,
         instance: &Instance,
@@ -163,65 +396,14 @@ impl Engine {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value> {
-        let url = if path == "graphql" {
-            if instance.host() == "github.com" {
-                "https://api.github.com/graphql".into()
-            } else {
-                format!("https://{}/api/graphql", instance.host())
-            }
-        } else {
-            format!("{}/{}", instance.api(), path)
-        };
-        #[cfg(test)]
-        let url = if let Some(base) = &self.endpoint {
-            format!("{base}/{path}")
-        } else {
-            url
-        };
-        self.request_url(instance, method, &url, body)
-    }
-    fn request_url(
-        &self,
-        instance: &Instance,
-        method: Method,
-        url: &str,
-        body: Option<Value>,
-    ) -> Result<Value> {
-        let mut request = self
-            .client
-            .request(method, url)
-            .bearer_auth(&instance.token)
-            .header("Accept", "application/vnd.github+json");
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request
-            .send()
-            .map_err(|_| "Network request failed or timed out".to_string())?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(format!(
-                "GitHub HTTP {}{}",
-                status.as_u16(),
-                if status.as_u16() == 403 || status.as_u16() == 429 {
-                    " — rate limited or access denied; retry next cycle"
-                } else {
-                    ""
-                }
-            ));
-        }
-        if status.as_u16() == 204 || status.as_u16() == 205 {
-            return Ok(Value::Null);
-        }
-        let value: Value = response
-            .json()
-            .map_err(|_| "Invalid GitHub response".to_string())?;
-        if value.get("errors").is_some() {
-            return Err(
-                "GitHub GraphQL request failed (permissions or unsupported server fields)".into(),
-            );
-        }
-        Ok(value)
+        send_request(
+            &self.client,
+            self.test_endpoint(),
+            instance,
+            method,
+            path,
+            body,
+        )
     }
     fn graphql(&self, i: &Instance, query: &str, variables: Value) -> Result<Value> {
         self.request(
@@ -311,11 +493,11 @@ impl Engine {
         let cached_hosts: Vec<String> = self
             .db
             .prepare("SELECT host FROM snapshots")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .filter_map(|r| r.ok())
-            .collect();
+            .and_then(|mut stmt| {
+                stmt.query_map([], |r| r.get(0))
+                    .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            })
+            .unwrap_or_default();
         for host in cached_hosts {
             if !hosts.contains(&host) {
                 let _ = self
@@ -323,20 +505,81 @@ impl Engine {
                     .execute("DELETE FROM snapshots WHERE host=?1", [host]);
             }
         }
-        let mut board = Board::default();
         for i in &config.instances {
             let _ = self.db.execute(
                 "DELETE FROM snapshots WHERE host=?1 AND credential<>?2",
                 params![i.host(), i.fingerprint()],
             );
-            match self.fetch(i) {
+        }
+        let endpoint = self.test_endpoint();
+        let outcomes: Vec<FetchOutcome> = if config.instances.len() <= 1 {
+            config
+                .instances
+                .iter()
+                .map(|i| {
+                    let fp = i.fingerprint();
+                    fetch_instance(
+                        &self.client,
+                        endpoint,
+                        i,
+                        self.users.get(&fp).map(String::as_str),
+                        self.budgets.get(&fp).copied(),
+                    )
+                })
+                .collect()
+        } else {
+            std::thread::scope(|s| {
+                let handles: Vec<_> = config
+                    .instances
+                    .iter()
+                    .map(|i| {
+                        let client = &self.client;
+                        let fp = i.fingerprint();
+                        let cached_user = self.users.get(&fp).map(String::as_str);
+                        let cached_budget = self.budgets.get(&fp).copied();
+                        s.spawn(move || {
+                            fetch_instance(client, endpoint, i, cached_user, cached_budget)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join().unwrap_or_else(|_| FetchOutcome {
+                            result: Err("Instance sync thread panicked".into()),
+                            user: None,
+                            budget: None,
+                            limit: None,
+                        })
+                    })
+                    .collect()
+            })
+        };
+        let mut board = Board::default();
+        for (i, outcome) in config.instances.iter().zip(outcomes) {
+            let fp = i.fingerprint();
+            if let Some(user) = outcome.user {
+                self.users.insert(fp.clone(), user);
+            }
+            if let Some(budget) = outcome.budget {
+                self.budgets.insert(fp.clone(), budget);
+            }
+            if let Some(limit) = outcome.limit {
+                self.limits.insert(fp.clone(), limit);
+            }
+            match outcome.result {
                 Ok((items, remaining)) => {
                     let updated = now();
-                    let payload = serde_json::to_string(&items).unwrap();
-                    let saved = self.db.execute(
-                        "INSERT OR REPLACE INTO snapshots VALUES (?1,?2,?3,?4)",
-                        params![i.host(), i.fingerprint(), payload, updated],
-                    );
+                    let saved = serde_json::to_string(&items)
+                        .map_err(|e| e.to_string())
+                        .and_then(|payload| {
+                            self.db
+                                .execute(
+                                    "INSERT OR REPLACE INTO snapshots VALUES (?1,?2,?3,?4)",
+                                    params![i.host(), fp, payload, updated],
+                                )
+                                .map_err(|e| e.to_string())
+                        });
                     board.items.extend(items);
                     board.health.push(Health {
                         label: i.label(),
@@ -347,8 +590,8 @@ impl Engine {
                         },
                         updated,
                         remaining: Some(remaining),
-                        limit: self.limits.get(&i.fingerprint()).copied(),
-                        reset: self.budgets.get(&i.fingerprint()).map(|b| b.1),
+                        limit: self.limits.get(&fp).copied(),
+                        reset: self.budgets.get(&fp).map(|b| b.1),
                     });
                 }
                 Err(error) => {
@@ -371,89 +614,32 @@ impl Engine {
         self.hide_dismissed(&mut board);
         board
     }
+    #[cfg(test)]
     fn fetch(&mut self, i: &Instance) -> Result<(Vec<Item>, u64)> {
-        let fingerprint = i.fingerprint();
-        if let Some((remaining, reset)) = self.budgets.get(&fingerprint)
-            && *remaining < 200
-            && now() < *reset
-        {
-            return Err(format!(
-                "Rate limit paused · retry in {} minutes",
-                (reset - now()).div_ceil(60)
-            ));
+        let fp = i.fingerprint();
+        let outcome = fetch_instance(
+            &self.client,
+            self.test_endpoint(),
+            i,
+            self.users.get(&fp).map(String::as_str),
+            self.budgets.get(&fp).copied(),
+        );
+        if let Some(user) = outcome.user {
+            self.users.insert(fp.clone(), user);
         }
-        let login = if let Some(user) = self.users.get(&fingerprint) {
-            user.clone()
-        } else {
-            let user = self.request(i, Method::GET, "user", None)?;
-            let login = user["login"]
-                .as_str()
-                .ok_or("Missing authenticated username")?
-                .to_owned();
-            self.users.insert(fingerprint, login.clone());
-            login
-        };
-        let mut items = vec![];
-        let mut remaining = u64::MAX;
-        for qualifier in ["author"] {
-            let mut cursor = Value::Null;
-            loop {
-                let data = self.graphql(
-                    i,
-                    SEARCH,
-                    json!({"q":format!("{qualifier}:{login} type:pr state:open"),"cursor":cursor}),
-                )?;
-                remaining = data["rateLimit"]["remaining"].as_u64().unwrap_or(0);
-                let reset = data["rateLimit"]["resetAt"]
-                    .as_str()
-                    .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-                    .map(|v| v.timestamp().max(0) as u64)
-                    .unwrap_or(now() + 3600);
-                self.budgets.insert(i.fingerprint(), (remaining, reset));
-                if let Some(limit) = data["rateLimit"]["limit"].as_u64() {
-                    self.limits.insert(i.fingerprint(), limit);
-                }
-                for node in data["search"]["nodes"]
-                    .as_array()
-                    .ok_or("Missing PR list")?
-                {
-                    if node.get("id").is_some() {
-                        items.push(Item {
-                            instance: i.host(),
-                            label: i.label(),
-                            data: node.clone(),
-                        });
-                    }
-                }
-                if data["search"]["pageInfo"]["hasNextPage"] != true {
-                    break;
-                }
-                if remaining < 200 {
-                    return Err("Rate limit reserve reached; keeping cached snapshot".into());
-                }
-                let next = data["search"]["pageInfo"]["endCursor"].clone();
-                if next.is_null() || next == cursor || items.len() >= 10_000 {
-                    return Err("Invalid or excessive GitHub pagination; keeping cache".into());
-                }
-                cursor = next;
-            }
-            if remaining < 200 {
-                return Err("Rate limit reserve reached; keeping cached snapshot".into());
-            }
+        if let Some(budget) = outcome.budget {
+            self.budgets.insert(fp.clone(), budget);
         }
-        Ok((items, remaining))
+        if let Some(limit) = outcome.limit {
+            self.limits.insert(fp, limit);
+        }
+        outcome.result
     }
     pub fn details(&self, i: &Instance, item: &Item) -> Result<Value> {
-        let base = format!("repos/{}/pulls/{}", item.repo(), item.data["number"]);
+        let (repo, number) = item.pr_coords()?;
+        let base = format!("repos/{repo}/pulls/{number}");
         let pr = self.request(i, Method::GET, &base, None)?;
-        let comments = self.pages(
-            i,
-            &format!(
-                "repos/{}/issues/{}/comments",
-                item.repo(),
-                item.data["number"]
-            ),
-        )?;
+        let comments = self.pages(i, &format!("repos/{repo}/issues/{number}/comments"))?;
         let reviews = self.pages(i, &format!("{base}/comments"))?;
         let files = self.pages(i, &format!("{base}/files"))?;
         Ok(json!({
@@ -473,7 +659,8 @@ impl Engine {
         if action == "dismiss" {
             return self.dismiss(item);
         }
-        let base = format!("repos/{}/pulls/{}", item.repo(), item.data["number"]);
+        let (repo, number) = item.pr_coords()?;
+        let base = format!("repos/{repo}/pulls/{number}");
         if action == "approve" {
             self.request(
                 i,
@@ -496,9 +683,9 @@ impl Engine {
                 _ => return Err("Unknown action".into()),
             };
             let extra = if mutation == "enablePullRequestAutoMerge" {
-                ",mergeMethod:SQUASH"
+                format!(",mergeMethod:{}", preferred_merge_method(&current))
             } else {
-                ""
+                String::new()
             };
             self.graphql(i, &format!("mutation($id:ID!){{{mutation}(input:{{pullRequestId:$id{extra}}}){{pullRequest{{id}}}}}}"), json!({"id":current["node_id"]}))?;
         }
@@ -727,5 +914,74 @@ mod tests {
         assert!(engine.fetch(&i).unwrap_err().contains("reserve"));
         assert!(engine.fetch(&i).unwrap_err().contains("paused"));
         assert_eq!(server.join().unwrap().len(), 2);
+    }
+    #[test]
+    fn invalid_pr_coords_rejected_before_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::open(dir.path().join("db")).unwrap();
+        let bad_repo = Item {
+            data: json!({"number":7,"repository":{"nameWithOwner":"../etc/passwd"}}),
+            ..Default::default()
+        };
+        assert!(
+            engine
+                .details(&instance(), &bad_repo)
+                .unwrap_err()
+                .contains("Invalid repository")
+        );
+        let bad_num = Item {
+            data: json!({"number":0,"repository":{"nameWithOwner":"a/b"}}),
+            ..Default::default()
+        };
+        assert!(
+            engine
+                .action(&instance(), &bad_num, "approve", None)
+                .unwrap_err()
+                .contains("Invalid PR number")
+        );
+    }
+    #[test]
+    fn graphql_error_message_is_surfaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::open(dir.path().join("db")).unwrap();
+        let (url, server) = mock(vec![(
+            200,
+            json!({"errors":[{"message":"Auto merge is not allowed for this repository"}]}),
+        )]);
+        engine.endpoint = Some(url);
+        let err = engine
+            .graphql(&instance(), "query{}", json!({}))
+            .unwrap_err();
+        assert!(err.contains("Auto merge is not allowed"));
+        server.join().unwrap();
+    }
+    #[test]
+    fn auto_merge_respects_repository_allowed_merge_methods() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::open(dir.path().join("db")).unwrap();
+        let (url, server) = mock(vec![
+            (
+                200,
+                json!({
+                    "draft": false,
+                    "node_id": "PR_rebase",
+                    "auto_merge": null,
+                    "base": {"repo": {
+                        "allow_squash_merge": false,
+                        "allow_merge_commit": false,
+                        "allow_rebase_merge": true
+                    }}
+                }),
+            ),
+            (200, json!({"data":{"ok":true}})),
+        ]);
+        engine.endpoint = Some(url);
+        let item = Item {
+            data: json!({"number":7,"repository":{"nameWithOwner":"a/b"}}),
+            ..Default::default()
+        };
+        engine.action(&instance(), &item, "auto", None).unwrap();
+        let requests = server.join().unwrap();
+        assert!(requests[1].contains("mergeMethod:REBASE"));
     }
 }

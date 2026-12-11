@@ -3,35 +3,60 @@ mod engine;
 use engine::{Board, Engine, Item};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    mpsc::{self, RecvTimeoutError, Sender, SyncSender},
+};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+const SYNC_INTERVAL: Duration = Duration::from_secs(60);
+
+enum WorkerCmd {
+    SyncNow(SyncSender<Result<Board, String>>),
+    Details {
+        instance: String,
+        item: Item,
+        reply: SyncSender<Result<Value, String>>,
+    },
+    Action {
+        instance: String,
+        item: Item,
+        action: String,
+        comment: Option<Value>,
+        reply: SyncSender<Result<(), String>>,
+    },
+}
+
 struct App {
-    engine: Mutex<Option<Engine>>,
-    // Second SQLite connection for cache reads. The sync thread holds `engine`
-    // during network calls; reads through `reader` don't wait for it (WAL).
+    worker: Mutex<Option<Sender<WorkerCmd>>>,
+    // Separate SQLite connection for instant startup cache reads so reading the
+    // cached board never waits behind an in-flight network sync (WAL mode).
     reader: Mutex<Option<Engine>>,
     demo: bool,
 }
 
 impl App {
-    fn with_engine<T>(
-        &self,
-        f: impl FnOnce(&mut Engine) -> std::result::Result<T, String>,
-    ) -> std::result::Result<T, String> {
-        let mut guard = self.engine.lock().unwrap();
-        let engine = guard
-            .as_mut()
+    fn send_worker(&self, cmd: WorkerCmd) -> Result<(), String> {
+        let guard = self
+            .worker
+            .lock()
+            .map_err(|_| "Sync engine lock poisoned".to_string())?;
+        let tx = guard
+            .as_ref()
             .ok_or_else(|| "Sync engine unavailable".to_string())?;
-        f(engine)
+        tx.send(cmd)
+            .map_err(|_| "Sync engine worker stopped".to_string())
     }
 
     fn with_reader<T>(
         &self,
         f: impl FnOnce(&Engine) -> std::result::Result<T, String>,
     ) -> std::result::Result<T, String> {
-        let guard = self.reader.lock().unwrap();
+        let guard = self
+            .reader
+            .lock()
+            .map_err(|_| "Cache reader lock poisoned".to_string())?;
         let engine = guard
             .as_ref()
             .ok_or_else(|| "Sync engine unavailable".to_string())?;
@@ -84,16 +109,24 @@ fn config_status_command() -> ConfigStatus {
 #[tauri::command]
 async fn board(app: State<'_, App>, fresh: bool) -> Result<Value, String> {
     if app.demo {
-        return Ok(serde_json::to_value(demo_board()).unwrap());
+        return serde_json::to_value(demo_board()).map_err(|e| e.to_string());
     }
     if fresh {
-        sync_and_emit(app.inner())?;
+        let (reply, rx) = mpsc::sync_channel(1);
+        app.send_worker(WorkerCmd::SyncNow(reply))?;
+        let board = tauri::async_runtime::spawn_blocking(move || {
+            rx.recv()
+                .map_err(|_| "Sync worker closed unexpectedly".to_string())?
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        return serde_json::to_value(board).map_err(|e| e.to_string());
     }
     let board = app.with_reader(|engine| {
         let config = engine::config()?;
         Ok::<Board, String>(engine.cached(&config))
     })?;
-    Ok(serde_json::to_value(board).unwrap())
+    serde_json::to_value(board).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -102,17 +135,18 @@ async fn details(app: State<'_, App>, instance: String, item: Value) -> Result<V
         return Ok(demo_details(&item));
     }
     let item: Item = serde_json::from_value(item).map_err(|e| e.to_string())?;
-    let config = engine::config()?;
-    let target = config
-        .instances
-        .into_iter()
-        .find(|i| i.host() == instance)
-        .ok_or("Instance removed from configuration")?;
+    let (reply, rx) = mpsc::sync_channel(1);
+    app.send_worker(WorkerCmd::Details {
+        instance,
+        item,
+        reply,
+    })?;
     tauri::async_runtime::spawn_blocking(move || {
-        Engine::open(Engine::default_path()).and_then(|engine| engine.details(&target, &item))
+        rx.recv()
+            .map_err(|_| "Sync worker closed unexpectedly".to_string())?
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()))
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -127,49 +161,98 @@ async fn action(
         return Ok(());
     }
     let item: Item = serde_json::from_value(item).map_err(|e| e.to_string())?;
-    let config = engine::config()?;
-    let target = config
-        .instances
-        .into_iter()
-        .find(|i| i.host() == instance)
-        .ok_or("Instance removed from configuration")?;
+    let (reply, rx) = mpsc::sync_channel(1);
+    app.send_worker(WorkerCmd::Action {
+        instance,
+        item,
+        action,
+        comment,
+        reply,
+    })?;
     tauri::async_runtime::spawn_blocking(move || {
-        Engine::open(Engine::default_path()).and_then(|mut engine| {
-            engine.action(&target, &item, &action, comment)?;
-            // Re-read the board so callers see the mutation's effect.
-            let config = engine::config()?;
-            let _ = engine.cycle(&config);
-            Ok(())
-        })
+        rx.recv()
+            .map_err(|_| "Sync worker closed unexpectedly".to_string())?
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()))
+    .map_err(|e| e.to_string())?
 }
 
-fn sync_and_emit(app: &App) -> Result<(), String> {
-    app.with_engine(|engine| {
-        let config = engine::config()?;
-        Ok::<Board, String>(engine.cycle(&config))
-    })
-    .map(|_| ())
+fn find_instance(host: &str) -> Result<engine::Instance, String> {
+    let config = engine::config()?;
+    config
+        .instances
+        .into_iter()
+        .find(|i| i.host() == host)
+        .ok_or_else(|| "Instance removed from configuration".to_string())
 }
 
-/// Run one sync cycle and broadcast the resulting board to the webview.
-fn refresh_once(handle: &AppHandle) {
-    let state = handle.state::<App>();
-    if state.demo {
-        let _ = handle.emit("board", demo_board());
-        return;
-    }
-    match state.with_engine(|engine| {
-        let config = engine::config()?;
-        Ok::<Board, String>(engine.cycle(&config))
-    }) {
-        Ok(board) => {
-            let _ = handle.emit("board", board);
-        }
+fn sync_and_broadcast(engine: &mut Engine, handle: &AppHandle) -> Result<Board, String> {
+    let config = engine::config()?;
+    let board = engine.cycle(&config);
+    let _ = handle.emit("board", &board);
+    Ok(board)
+}
+
+fn run_worker(mut engine: Engine, rx: mpsc::Receiver<WorkerCmd>, handle: AppHandle) {
+    let mut last_board: Option<Board> = None;
+
+    match sync_and_broadcast(&mut engine, &handle) {
+        Ok(board) => last_board = Some(board),
         Err(error) => {
             let _ = handle.emit("sync-error", error);
+        }
+    }
+
+    loop {
+        match rx.recv_timeout(SYNC_INTERVAL) {
+            Ok(WorkerCmd::SyncNow(reply)) => {
+                let result = sync_and_broadcast(&mut engine, &handle);
+                if let Ok(ref board) = result {
+                    last_board = Some(board.clone());
+                }
+                let _ = reply.send(result);
+            }
+            Ok(WorkerCmd::Details {
+                instance,
+                item,
+                reply,
+            }) => {
+                let result = find_instance(&instance).and_then(|t| engine.details(&t, &item));
+                let _ = reply.send(result);
+            }
+            Ok(WorkerCmd::Action {
+                instance,
+                item,
+                action,
+                comment,
+                reply,
+            }) => {
+                let result = find_instance(&instance).and_then(|target| {
+                    engine.action(&target, &item, &action, comment)?;
+                    if action == "dismiss" {
+                        // Avoid a full network sync for a local-only dismiss;
+                        // filter the last live board to keep health/rate limits intact.
+                        if let Some(ref mut board) = last_board {
+                            let key = item.key();
+                            board.items.retain(|i| i.key() != key);
+                            let _ = handle.emit("board", &*board);
+                        } else if let Ok(config) = engine::config() {
+                            let _ = handle.emit("board", engine.cached(&config));
+                        }
+                    } else if let Ok(board) = sync_and_broadcast(&mut engine, &handle) {
+                        last_board = Some(board);
+                    }
+                    Ok(())
+                });
+                let _ = reply.send(result);
+            }
+            Err(RecvTimeoutError::Timeout) => match sync_and_broadcast(&mut engine, &handle) {
+                Ok(board) => last_board = Some(board),
+                Err(error) => {
+                    let _ = handle.emit("sync-error", error);
+                }
+            },
+            Err(RecvTimeoutError::Disconnected) => break,
         }
     }
 }
@@ -261,29 +344,36 @@ pub fn run() {
         // Saves size, position and monitor on exit; restores them on start.
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(move |app| {
-            if !demo {
-                match Engine::open(Engine::default_path()) {
-                    Ok(engine) => {
-                        let state = app.state::<App>();
-                        *state.engine.lock().unwrap() = Some(engine);
-                        *state.reader.lock().unwrap() = Engine::open(Engine::default_path()).ok();
+            let handle = app.handle().clone();
+            if demo {
+                std::thread::spawn(move || {
+                    loop {
+                        let _ = handle.emit("board", demo_board());
+                        std::thread::sleep(SYNC_INTERVAL);
                     }
-                    Err(error) => {
-                        let _ = app.handle().emit("sync-error", error);
+                });
+                return Ok(());
+            }
+            match Engine::open(Engine::default_path()) {
+                Ok(engine) => {
+                    let (tx, rx) = mpsc::channel();
+                    let state = app.state::<App>();
+                    if let Ok(mut guard) = state.worker.lock() {
+                        *guard = Some(tx);
                     }
+                    if let Ok(mut guard) = state.reader.lock() {
+                        *guard = Engine::open(Engine::default_path()).ok();
+                    }
+                    std::thread::spawn(move || run_worker(engine, rx, handle));
+                }
+                Err(error) => {
+                    let _ = handle.emit("sync-error", error);
                 }
             }
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                loop {
-                    refresh_once(&handle);
-                    std::thread::sleep(Duration::from_secs(60));
-                }
-            });
             Ok(())
         })
         .manage(App {
-            engine: Mutex::new(None),
+            worker: Mutex::new(None),
             reader: Mutex::new(None),
             demo,
         })

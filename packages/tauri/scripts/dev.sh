@@ -37,13 +37,13 @@ fi
 
 # tauri dev eats the first `--` separator and forwards the rest to cargo,
 # so forward an extra one when the caller passed binary arguments.
-forward=("")
+forward=()
 if [[ ${#extra_args[@]} -gt 0 ]]; then
   forward=("--" "${extra_args[@]}")
 fi
 
 if [[ ${#env_args[@]} -gt 0 ]]; then
-  exec env "${env_args[@]}" pnpm --filter tauri-ui tauri dev "${forward[@]}"
+  exec env "${env_args[@]}" pnpm --filter tauri-ui tauri dev ${forward[@]+"${forward[@]}"}
 else
-  exec pnpm --filter tauri-ui tauri dev "${forward[@]}"
+  exec pnpm --filter tauri-ui tauri dev ${forward[@]+"${forward[@]}"}
 fi

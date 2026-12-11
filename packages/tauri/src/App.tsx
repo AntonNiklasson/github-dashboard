@@ -29,7 +29,7 @@ export function App() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const [focusIndex, setFocusIndex] = useState(0);
-  const [selected, setSelected] = useState<FocusedItem | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [actionMenu, setActionMenu] = useState<FocusedItem | null>(null);
   const [togglingDraftId, setTogglingDraftId] = useState<PR["id"]>();
   // null shows all instances; otherwise the label of the one instance shown.
@@ -48,13 +48,26 @@ export function App() {
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   }, [board, activeInstance]);
 
+  const clampedFocusIndex =
+    prs.length > 0 ? Math.min(focusIndex, prs.length - 1) : 0;
+
   const itemsByKey = useMemo(() => {
     const map = new Map<string, BoardItem>();
     for (const item of board?.items ?? []) {
-      map.set(`${item.instance}:${item.data.number}`, item);
+      map.set(`${item.instance}:${item.data.id}`, item);
     }
     return map;
   }, [board]);
+
+  const selected = useMemo((): FocusedItem | null => {
+    if (!selectedKey) return null;
+    const item = itemsByKey.get(selectedKey);
+    if (!item) return null;
+    const pr =
+      prs.find((p) => `${p.instanceId}:${p.id}` === selectedKey) ??
+      normalizePr(item, item.instance, item.label);
+    return { pr, item };
+  }, [selectedKey, itemsByKey, prs]);
 
   const refresh = useCallback((fresh: boolean) => {
     setBusy(true);
@@ -92,7 +105,7 @@ export function App() {
     (index: number): FocusedItem | null => {
       const pr = prs[index];
       if (!pr) return null;
-      const item = itemsByKey.get(`${pr.instanceId}:${pr.number}`);
+      const item = itemsByKey.get(`${pr.instanceId}:${pr.id}`);
       return item ? { pr, item } : null;
     },
     [prs, itemsByKey],
@@ -102,7 +115,6 @@ export function App() {
     try {
       await backend.action(item, action);
       setMessage(`${action}: done`);
-      setBoard(await backend.board(false));
     } catch (e) {
       setMessage(String(e));
     }
@@ -133,7 +145,7 @@ export function App() {
   }, []);
 
   const yankGroup = useMemo((): KeyGroup => {
-    const target = () => (selected ?? focusedItem(focusIndex))?.pr;
+    const target = () => (selected ?? focusedItem(clampedFocusIndex))?.pr;
     const bind = (
       key: string,
       label: string,
@@ -162,7 +174,7 @@ export function App() {
         bind("c", "checkout command", (pr) => [`gh pr checkout ${pr.url}`]),
       ],
     };
-  }, [selected, focusIndex, focusedItem, yank]);
+  }, [selected, clampedFocusIndex, focusedItem, yank]);
 
   const chords = useChords([yankGroup], actionMenu != null);
 
@@ -181,15 +193,15 @@ export function App() {
         },
       },
       {
-        label: pr.autoMerge ? "Disable auto-merge" : "Enable squash auto-merge",
+        label: pr.autoMerge ? "Disable auto-merge" : "Enable auto-merge",
         key: "a",
-        confirm: "auto-merge",
+        confirm: pr.autoMerge ? "Disable auto-merge?" : "Enable auto-merge?",
         onSelect: () => runAction(item, "auto"),
       },
       {
         label: "Approve",
         key: "v",
-        confirm: "approve",
+        confirm: "Approve this PR?",
         onSelect: () => runAction(item, "approve"),
       },
       {
@@ -219,6 +231,7 @@ export function App() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
+      if (actionMenu) return;
       if (chords.handleKey(e.key)) {
         e.preventDefault();
         return;
@@ -226,28 +239,32 @@ export function App() {
       switch (e.key) {
         case "j":
         case "ArrowDown":
+          if (selected) return;
           setFocusIndex((i) => Math.min(i + 1, Math.max(prs.length - 1, 0)));
           e.preventDefault();
           break;
         case "k":
         case "ArrowUp":
+          if (selected) return;
           setFocusIndex((i) => Math.max(i - 1, 0));
           e.preventDefault();
           break;
         case "Enter": {
-          const item = focusedItem(focusIndex);
-          if (item) setSelected(item);
+          if (selected) return;
+          const item = focusedItem(clampedFocusIndex);
+          if (item)
+            setSelectedKey(`${item.item.instance}:${item.item.data.id}`);
           e.preventDefault();
           break;
         }
         case "o": {
-          const item = selected ?? focusedItem(focusIndex);
+          const item = selected ?? focusedItem(clampedFocusIndex);
           if (item) void openUrl(item.pr.url);
           e.preventDefault();
           break;
         }
         case "t": {
-          const item = selected ?? focusedItem(focusIndex);
+          const item = selected ?? focusedItem(clampedFocusIndex);
           if (item) openInT3(item.pr);
           e.preventDefault();
           break;
@@ -261,12 +278,11 @@ export function App() {
           e.preventDefault();
           break;
         case "?":
-          setActionMenu(focusedItem(focusIndex));
+          setActionMenu(selected ?? focusedItem(clampedFocusIndex));
           e.preventDefault();
           break;
         case "Escape":
-          if (actionMenu) setActionMenu(null);
-          else setSelected(null);
+          setSelectedKey(null);
           break;
       }
     };
@@ -274,12 +290,14 @@ export function App() {
     return () => window.removeEventListener("keydown", handler);
   }, [
     prs.length,
-    focusIndex,
+    clampedFocusIndex,
     focusedItem,
     selected,
     actionMenu,
+    chords,
     refresh,
     cycleInstance,
+    openInT3,
   ]);
 
   // Keyboard-only app: block all pointer input except the header drag region.
@@ -316,7 +334,7 @@ export function App() {
       <main className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-8">
         <PrList
           prs={prs}
-          focusIndex={focusIndex}
+          focusIndex={clampedFocusIndex}
           isFocusedSection={!selected}
           togglingDraftId={togglingDraftId}
         />
@@ -327,7 +345,7 @@ export function App() {
             pr={{ ...selected.pr, instanceId: selected.item.instance }}
             onOpenActionMenu={() => setActionMenu(selected)}
             actionMenuOpen={actionMenu?.pr.id === selected.pr.id}
-            onClose={() => setSelected(null)}
+            onClose={() => setSelectedKey(null)}
           />
         </div>
       )}

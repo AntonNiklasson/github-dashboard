@@ -76,13 +76,15 @@ export const backend = {
   config: () => invoke<ConfigStatus>("config_status_command"),
   details: (item: BoardItem) =>
     invoke<Details>("details", { instance: item.instance, item }),
-  action: (item: BoardItem, action: string, comment?: unknown) =>
-    invoke<void>("action", {
+  action: async (item: BoardItem, action: string, comment?: unknown) => {
+    await invoke<void>("action", {
       instance: item.instance,
       item,
       action,
       comment: comment ?? null,
-    }),
+    });
+    detailsCache.delete(detailsKey(item));
+  },
   onBoard: (cb: (board: Board) => void) =>
     listen<Board>("board", (e) => cb(e.payload)),
   onSyncError: (cb: (message: string) => void) =>
@@ -138,7 +140,7 @@ interface Details {
 }
 
 // Ported from packages/sync/src/providers/github/reviewDiff.ts (parsePatch).
-function parsePatch(patch: string): DiffFile["lines"] {
+export function parsePatch(patch: string): DiffFile["lines"] {
   const lines: DiffFile["lines"] = [];
   let oldLine = 0;
   let newLine = 0;
@@ -183,12 +185,26 @@ function parsePatch(patch: string): DiffFile["lines"] {
 const detailsCache = new Map<string, { at: number; value: Promise<Details> }>();
 const DETAILS_TTL_MS = 10_000;
 
+function detailsKey(item: BoardItem): string {
+  return `${item.instance}:${item.data.repository.nameWithOwner}#${item.data.number}`;
+}
+
 function cachedDetails(item: BoardItem): Promise<Details> {
-  const key = `${item.instance}:${item.data.repository.nameWithOwner}#${item.data.number}`;
+  const now = Date.now();
+  const key = detailsKey(item);
   const hit = detailsCache.get(key);
-  if (hit && Date.now() - hit.at < DETAILS_TTL_MS) return hit.value;
-  const value = backend.details(item);
-  detailsCache.set(key, { at: Date.now(), value });
+  if (hit && now - hit.at < DETAILS_TTL_MS) return hit.value;
+
+  for (const [k, entry] of detailsCache) {
+    if (now - entry.at >= DETAILS_TTL_MS) detailsCache.delete(k);
+  }
+
+  const value = backend.details(item).catch((err) => {
+    const current = detailsCache.get(key);
+    if (current?.value === value) detailsCache.delete(key);
+    throw err;
+  });
+  detailsCache.set(key, { at: now, value });
   return value;
 }
 
@@ -290,7 +306,7 @@ export function normalizePr(
     0,
   );
   return {
-    id: n.number,
+    id: n.id,
     number: n.number,
     title: n.title,
     body: n.body ?? "",
