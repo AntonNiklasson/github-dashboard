@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface Action {
   label: string;
@@ -19,23 +19,33 @@ export function ActionMenu({ actions, onClose }: Props) {
   const [confirming, setConfirming] = useState<Action | null>(null);
   const [loading, setLoading] = useState(false);
   const runningRef = useRef(false);
-  const confirmTimerRef = useRef<number | null>(null);
+
+  const runAction = useCallback(
+    async (action: Action) => {
+      if (runningRef.current) return;
+      runningRef.current = true;
+      setLoading(true);
+      try {
+        await action.onSelect();
+      } finally {
+        setLoading(false);
+        onClose();
+      }
+    },
+    [onClose],
+  );
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (runningRef.current) {
-        e.preventDefault();
-        return;
-      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      if (runningRef.current) return;
 
       if (confirming) {
         if (e.key === "y" || e.key === "Enter") {
-          e.preventDefault();
-          if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-          runAction(confirming);
+          void runAction(confirming);
         } else {
-          e.preventDefault();
-          if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
           setConfirming(null);
         }
         return;
@@ -45,41 +55,31 @@ export function ActionMenu({ actions, onClose }: Props) {
         case "j":
         case "ArrowDown":
           setFocusIdx((i) => Math.min(i + 1, actions.length - 1));
-          e.preventDefault();
           break;
         case "k":
         case "ArrowUp":
           setFocusIdx((i) => Math.max(i - 1, 0));
-          e.preventDefault();
           break;
         case "Enter": {
-          e.preventDefault();
           const action = actions[focusIdx];
+          if (!action) break;
           if (action.confirm) {
-            confirmTimerRef.current = window.setTimeout(
-              () => setConfirming(action),
-              300,
-            );
+            setConfirming(action);
           } else {
-            runAction(action);
+            void runAction(action);
           }
           break;
         }
         case "Escape":
-          e.preventDefault();
           onClose();
           break;
         default:
           for (const action of actions) {
             if (e.key === action.key) {
-              e.preventDefault();
               if (action.confirm) {
-                confirmTimerRef.current = window.setTimeout(
-                  () => setConfirming(action),
-                  300,
-                );
+                setConfirming(action);
               } else {
-                runAction(action);
+                void runAction(action);
               }
               return;
             }
@@ -88,24 +88,10 @@ export function ActionMenu({ actions, onClose }: Props) {
       }
     };
 
-    window.addEventListener("keydown", handler);
-    return () => {
-      window.removeEventListener("keydown", handler);
-      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-    };
-  }, [actions, focusIdx, confirming, onClose]);
-
-  async function runAction(action: Action) {
-    if (runningRef.current) return;
-    runningRef.current = true;
-    setLoading(true);
-    try {
-      await action.onSelect();
-    } finally {
-      setLoading(false);
-      onClose();
-    }
-  }
+    window.addEventListener("keydown", handler, { capture: true });
+    return () =>
+      window.removeEventListener("keydown", handler, { capture: true });
+  }, [actions, focusIdx, confirming, onClose, runAction]);
 
   return (
     <div
