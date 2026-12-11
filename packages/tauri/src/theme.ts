@@ -5,3 +5,9 @@ export function applyTheme(theme: Theme) {
   const isDark = theme === "dark" || (theme === "system" && prefersDark);
   document.documentElement.classList.toggle("dark", isDark);
 }
+
+export function initSystemTheme() {
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  applyTheme("system");
+  media.addEventListener("change", () => applyTheme("system"));
+}
