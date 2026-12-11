@@ -63,7 +63,7 @@ export function MarkdownBody({ body, prUrl, repo }: Props) {
   const urlTransform = useMemo(() => {
     return (url: string, key: string, node: { tagName?: string }) => {
       if (!url) return url;
-      if (/^(https?:|mailto:|tel:|#|data:)/i.test(url)) return url;
+      if (/^(https?:|mailto:|tel:|#)/i.test(url)) return url;
       if (!baseRepoUrl) return url;
       const isImage = node.tagName === "img" || key === "src";
       const kind = isImage ? "raw" : "blob";
