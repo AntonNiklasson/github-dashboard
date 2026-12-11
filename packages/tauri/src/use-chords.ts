@@ -9,9 +9,6 @@ export function useChords(groups: KeyGroup[], paused: boolean) {
   const popupTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const chordTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
 
@@ -19,7 +16,6 @@ export function useChords(groups: KeyGroup[], paused: boolean) {
     setActiveGroup(null);
     setShowPopup(false);
     clearTimeout(popupTimerRef.current);
-    clearTimeout(chordTimerRef.current);
   }, []);
 
   // Returns true if the key was consumed by the chord system
@@ -57,7 +53,6 @@ export function useChords(groups: KeyGroup[], paused: boolean) {
   useEffect(() => {
     return () => {
       clearTimeout(popupTimerRef.current);
-      clearTimeout(chordTimerRef.current);
     };
   }, []);
 

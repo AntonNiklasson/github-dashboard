@@ -156,23 +156,9 @@ export function PrPanel({
                 {pr.repo}#{pr.number}
               </p>
             </div>
-            <button
-              onClick={requestClose}
-              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <svg
-                className="h-4 w-4"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M18 6L6 18" />
-                <path d="M6 6l12 12" />
-              </svg>
-            </button>
+            <kbd className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              Esc
+            </kbd>
           </div>
 
           {/* Tabs */}
@@ -180,13 +166,12 @@ export function PrPanel({
             {tabs.map((tab) => {
               const count = tabCounts[tab.id];
               return (
-                <button
+                <span
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
                   className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     activeTab === tab.id
                       ? "bg-foreground text-background"
-                      : "text-muted-foreground hover:bg-muted"
+                      : "text-muted-foreground"
                   }`}
                 >
                   {tab.label}
@@ -201,7 +186,7 @@ export function PrPanel({
                       {count}
                     </span>
                   )}
-                </button>
+                </span>
               );
             })}
           </div>

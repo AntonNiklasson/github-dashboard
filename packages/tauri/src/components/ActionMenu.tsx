@@ -94,16 +94,8 @@ export function ActionMenu({ actions, onClose }: Props) {
   }, [actions, focusIdx, confirming, onClose, runAction]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-      onClick={() => {
-        if (!runningRef.current) onClose();
-      }}
-    >
-      <Card
-        className="w-full max-w-xs p-2"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+      <Card className="w-full max-w-xs p-2">
         {confirming ? (
           <div className="p-3 text-center">
             <p className="text-sm">{confirming.confirm}</p>
@@ -111,14 +103,8 @@ export function ActionMenu({ actions, onClose }: Props) {
               <p className="mt-3 text-sm text-muted-foreground">Working...</p>
             ) : (
               <div className="mt-3 flex justify-center gap-2">
-                <Button size="sm" onClick={() => runAction(confirming)}>
-                  Yes (y)
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setConfirming(null)}
-                >
+                <Button size="sm">Yes (y)</Button>
+                <Button size="sm" variant="secondary">
                   Cancel
                 </Button>
               </div>
@@ -128,25 +114,18 @@ export function ActionMenu({ actions, onClose }: Props) {
           <ul>
             {actions.map((action, i) => (
               <li key={action.key}>
-                <button
-                  onClick={() => {
-                    if (action.confirm) {
-                      setConfirming(action);
-                    } else {
-                      runAction(action);
-                    }
-                  }}
+                <div
                   className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-sm transition-colors ${
                     focusIdx === i
                       ? "bg-accent text-accent-foreground"
-                      : "text-foreground hover:bg-accent/50"
+                      : "text-foreground"
                   }`}
                 >
                   <span>{action.label}</span>
                   <kbd className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                     {action.key}
                   </kbd>
-                </button>
+                </div>
               </li>
             ))}
           </ul>
