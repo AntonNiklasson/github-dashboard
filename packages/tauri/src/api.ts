@@ -140,7 +140,7 @@ interface Details {
 }
 
 // Ported from packages/sync/src/providers/github/reviewDiff.ts (parsePatch).
-function parsePatch(patch: string): DiffFile["lines"] {
+export function parsePatch(patch: string): DiffFile["lines"] {
   const lines: DiffFile["lines"] = [];
   let oldLine = 0;
   let newLine = 0;

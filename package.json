@@ -8,7 +8,7 @@
     "build": "pnpm --filter tauri-ui tauri build",
     "build:universal": "pnpm --filter tauri-ui tauri build --target universal-apple-darwin",
     "build:debug": "pnpm --filter tauri-ui tauri build --debug",
-    "test": "cargo test --manifest-path packages/tauri/src-tauri/Cargo.toml",
+    "test": "cargo test --manifest-path packages/tauri/src-tauri/Cargo.toml && node --test packages/tauri/tests/*.test.mjs",
     "check": "cargo fmt --manifest-path packages/tauri/src-tauri/Cargo.toml --check && cargo clippy --manifest-path packages/tauri/src-tauri/Cargo.toml --all-targets -- -D warnings",
     "typecheck": "pnpm --filter tauri-ui typecheck",
     "lint": "oxlint",
