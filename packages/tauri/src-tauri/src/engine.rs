@@ -132,7 +132,7 @@ impl Engine {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let db = Connection::open(path).map_err(|e| e.to_string())?;
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS snapshots(host TEXT PRIMARY KEY, credential TEXT NOT NULL, payload TEXT NOT NULL, updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS dismissed(key TEXT PRIMARY KEY, updated TEXT NOT NULL);").map_err(|e| e.to_string())?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS snapshots(host TEXT PRIMARY KEY, credential TEXT NOT NULL, payload TEXT NOT NULL, updated INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS dismissed(key TEXT PRIMARY KEY, updated TEXT NOT NULL);").map_err(|e| e.to_string())?;
         let client = Client::builder()
             .user_agent("github-dashboard-rust")
             .timeout(Duration::from_secs(20))
@@ -311,11 +311,11 @@ impl Engine {
         let cached_hosts: Vec<String> = self
             .db
             .prepare("SELECT host FROM snapshots")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .filter_map(|r| r.ok())
-            .collect();
+            .and_then(|mut stmt| {
+                stmt.query_map([], |r| r.get(0))
+                    .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            })
+            .unwrap_or_default();
         for host in cached_hosts {
             if !hosts.contains(&host) {
                 let _ = self
@@ -332,11 +332,16 @@ impl Engine {
             match self.fetch(i) {
                 Ok((items, remaining)) => {
                     let updated = now();
-                    let payload = serde_json::to_string(&items).unwrap();
-                    let saved = self.db.execute(
-                        "INSERT OR REPLACE INTO snapshots VALUES (?1,?2,?3,?4)",
-                        params![i.host(), i.fingerprint(), payload, updated],
-                    );
+                    let saved = serde_json::to_string(&items)
+                        .map_err(|e| e.to_string())
+                        .and_then(|payload| {
+                            self.db
+                                .execute(
+                                    "INSERT OR REPLACE INTO snapshots VALUES (?1,?2,?3,?4)",
+                                    params![i.host(), i.fingerprint(), payload, updated],
+                                )
+                                .map_err(|e| e.to_string())
+                        });
                     board.items.extend(items);
                     board.health.push(Health {
                         label: i.label(),

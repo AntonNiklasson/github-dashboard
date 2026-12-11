@@ -102,7 +102,6 @@ export function App() {
     try {
       await backend.action(item, action);
       setMessage(`${action}: done`);
-      setBoard(await backend.board(false));
     } catch (e) {
       setMessage(String(e));
     }
