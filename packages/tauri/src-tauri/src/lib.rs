@@ -124,6 +124,10 @@ async fn action(
     comment: Option<Value>,
 ) -> Result<(), String> {
     if app.demo {
+        // Keep the pending state observable without credentials or network.
+        tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_secs(2)))
+            .await
+            .map_err(|e| e.to_string())?;
         return Ok(());
     }
     let item: Item = serde_json::from_value(item).map_err(|e| e.to_string())?;
@@ -193,6 +197,32 @@ fn demo_details(item: &Value) -> Value {
 }
 
 fn demo_board() -> Board {
+    let body = r#"A desktop dashboard for the **second monitor**.
+
+This isolated demo never sends requests to GitHub.
+
+- [x] Offline cache
+- [ ] Release build
+
+| Check | Result |
+| --- | --- |
+| Native window | Ready |
+
+```rust
+fn main() {
+    println!("hello");
+}
+```
+
+<details open><summary>Rendering checks</summary>
+
+Inline `code`, ~~deleted text~~, and <kbd>Enter</kbd>.
+
+</details>
+
+<div class="fixed inset-0" style="position:fixed;inset:0">Untrusted layout stays inline.</div>
+<script>document.body.textContent = "UNSAFE SCRIPT EXECUTED";</script>
+"#;
     let mut board = Board::default();
     for (index, (title, ci, queue, conflict)) in [
         (
@@ -215,7 +245,7 @@ fn demo_board() -> Board {
         board.items.push(Item {
             instance: "github.com".into(),
             label: "GitHub".into(),
-            data: json!({"id":format!("PR_{index}"),"number":100+index,"title":title,"body":"A desktop dashboard for the second monitor.\n\nThis isolated demo never sends requests to GitHub.","url":"https://github.com/AntonNiklasson/github-dashboard","createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-03T10:00:00Z","repository":{"nameWithOwner":"anton/github-dashboard","autoMergeAllowed":true},"author":{"login":"anton"},"headRefName":"feat/native","baseRefName":"main","additions":42,"deletions":7,"isDraft":index==1,"mergeable":if *conflict{"CONFLICTING"}else{"MERGEABLE"},"mergeStateStatus":if *conflict{"DIRTY"}else{"CLEAN"},"mergeQueueEntry":if *queue{json!({"id":"queue"})}else{Value::Null},"autoMergeRequest":Value::Null,"commits":{"totalCount":3,"nodes":[{"commit":{"oid":"abc","statusCheckRollup":{"state":ci}}}]},"reviews":{"nodes":[{"state":"APPROVED","author":{"login":"reviewer"}}]},"reviewThreads":{"nodes":[{"isResolved":index==0,"comments":{"totalCount":index}}]},"labels":{"nodes":[{"name":"dashboard"}]},"comments":{"totalCount":2},"reviewDecision":"APPROVED"}),
+            data: json!({"id":format!("PR_{index}"),"number":100+index,"title":title,"body":body,"url":"https://github.com/AntonNiklasson/github-dashboard","createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-03T10:00:00Z","repository":{"nameWithOwner":"anton/github-dashboard","autoMergeAllowed":true},"author":{"login":"anton"},"headRefName":"feat/native","baseRefName":"main","additions":42,"deletions":7,"isDraft":index==1,"mergeable":if *conflict{"CONFLICTING"}else{"MERGEABLE"},"mergeStateStatus":if *conflict{"DIRTY"}else{"CLEAN"},"mergeQueueEntry":if *queue{json!({"id":"queue"})}else{Value::Null},"autoMergeRequest":Value::Null,"commits":{"totalCount":3,"nodes":[{"commit":{"oid":"abc","statusCheckRollup":{"state":ci}}}]},"reviews":{"nodes":[{"state":"APPROVED","author":{"login":"reviewer"}}]},"reviewThreads":{"nodes":[{"isResolved":index==0,"comments":{"totalCount":index}}]},"labels":{"nodes":[{"name":"dashboard"}]},"comments":{"totalCount":2},"reviewDecision":"APPROVED"}),
         });
     }
     board.health.push(engine::Health {
