@@ -218,6 +218,8 @@ export function App() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      // Menus own all keys; detail panels consume navigation in capture phase.
+      if (actionMenu || e.defaultPrevented) return;
       if (e.target instanceof HTMLInputElement) return;
       if (chords.handleKey(e.key)) {
         e.preventDefault();
@@ -261,7 +263,7 @@ export function App() {
           e.preventDefault();
           break;
         case "?":
-          setActionMenu(focusedItem(focusIndex));
+          setActionMenu(selected ?? focusedItem(focusIndex));
           e.preventDefault();
           break;
         case "Escape":
@@ -322,14 +324,12 @@ export function App() {
         />
       </main>
       {selected && (
-        <div className="fixed inset-0 z-40 bg-background">
-          <PrPanel
-            pr={{ ...selected.pr, instanceId: selected.item.instance }}
-            onOpenActionMenu={() => setActionMenu(selected)}
-            actionMenuOpen={actionMenu?.pr.id === selected.pr.id}
-            onClose={() => setSelected(null)}
-          />
-        </div>
+        <PrPanel
+          pr={{ ...selected.pr, instanceId: selected.item.instance }}
+          onOpenActionMenu={() => setActionMenu(selected)}
+          actionMenuOpen={actionMenu?.pr.id === selected.pr.id}
+          onClose={() => setSelected(null)}
+        />
       )}
       {chords.showPopup && chords.activeGroup && (
         <WhichKey group={chords.activeGroup} onClose={chords.cancel} />

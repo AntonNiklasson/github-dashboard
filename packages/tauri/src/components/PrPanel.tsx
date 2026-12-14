@@ -127,9 +127,9 @@ export function PrPanel({
   }, [closing, actionMenuOpen]);
 
   return (
-    <div className="fixed inset-x-0 bottom-0 top-[var(--ghd-header-h,3rem)] z-40 flex">
+    <div className="fixed inset-x-0 bottom-0 top-10 z-40 flex">
       <div
-        className={`flex w-[60vw] max-w-[1100px] shrink-0 flex-col border-r bg-background shadow-xl ${
+        className={`flex w-full shrink-0 flex-col bg-background ${
           closing
             ? "animate-out slide-out-to-left duration-200 ease-in"
             : "animate-in slide-in-from-left duration-200 ease-out"
