@@ -1,4 +1,5 @@
 use crate::engine::{self, Item};
+use crate::layout::{self, Element};
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 pub const GREEN: Color32 = Color32::from_rgb(16, 185, 129);
 pub const RED: Color32 = Color32::from_rgb(248, 113, 113);
@@ -167,7 +168,8 @@ fn age(value: &str) -> String {
         Some(s) => format!("{}d ago", s / 86400),
     }
 }
-fn pr_icon(ui: &mut egui::Ui, item: &Item) {
+/// Paint the PR state glyph centered in `rect`.
+fn pr_icon(ui: &egui::Ui, item: &Item, rect: egui::Rect) {
     let color = if !item.data["mergeQueueEntry"].is_null() {
         AMBER
     } else if item.data["isDraft"] == true {
@@ -175,7 +177,6 @@ fn pr_icon(ui: &mut egui::Ui, item: &Item) {
     } else {
         GREEN
     };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(18.0, 24.0), egui::Sense::hover());
     let p = ui.painter();
     let origin = rect.center() - Vec2::new(5.0, 7.0);
     let stroke = Stroke::new(1.4_f32, color);
@@ -194,70 +195,313 @@ fn pr_icon(ui: &mut egui::Ui, item: &Item) {
     p.circle_stroke(origin, 2.0, stroke);
     p.circle_stroke(origin + Vec2::new(8.0, 16.0), 2.0, stroke);
 }
-pub fn card(ui: &mut egui::Ui, item: &Item, focused: bool) -> egui::Response {
-    let border = if focused {
-        Stroke::new(2.5_f32, BLUE)
+fn is_pill(e: Element) -> bool {
+    matches!(
+        e,
+        Element::Review
+            | Element::Ci
+            | Element::Conflict
+            | Element::Queued
+            | Element::AutoMerge
+            | Element::Draft
+    )
+}
+/// Lay out one row like a flexbox: left items, free space, right items.
+/// `grow` elements share the free space; without any, it becomes the gap
+/// between the sides. Natural widths come from the previous frame.
+fn flex_row(ui: &mut egui::Ui, item: &Item, row: &layout::Row, index: usize, grow: &[Element]) {
+    // Skip elements with nothing to show, so they take no gap.
+    let left: Vec<Element> = row
+        .left
+        .iter()
+        .copied()
+        .filter(|e| visible(item, *e))
+        .collect();
+    let right = row.right.iter().copied().filter(|e| visible(item, *e));
+    let left_len = left.len();
+    let elements: Vec<Element> = left.into_iter().chain(right).collect();
+    let id = |e: Element| egui::Id::new(("flex", item.key(), index, e));
+    let gap = ui.spacing().item_spacing.x;
+    let ctx = ui.ctx().clone();
+    let width = |e: Element| ctx.data(|d| d.get_temp::<f32>(id(e))).unwrap_or(0.0);
+    let fixed: f32 = elements
+        .iter()
+        .filter(|e| !grow.contains(e))
+        .map(|e| width(*e) + gap)
+        .sum();
+    let growers = elements.iter().filter(|e| grow.contains(e)).count();
+    // Until every fixed element was measured once, skip the free space so the
+    // first frame never overflows the card.
+    let measured_all = elements
+        .iter()
+        .filter(|e| !grow.contains(e))
+        .all(|e| ctx.data(|d| d.get_temp::<f32>(id(*e))).is_some());
+    let free = if measured_all {
+        (ui.available_width() - fixed).max(0.0)
     } else {
-        Stroke::new(
-            1.0_f32,
-            if ui.visuals().dark_mode {
-                Color32::from_gray(36)
-            } else {
-                Color32::from_gray(230)
-            },
-        )
+        0.0
     };
+    // Grow elements also take a gap each.
+    let free = (free - growers as f32 * gap).max(0.0);
+    let share = if growers > 0 {
+        free / growers as f32
+    } else {
+        0.0
+    };
+    let available = ui.available_width();
+    ui.horizontal(|ui| {
+        ui.set_max_width(available);
+        for (position, e) in elements.iter().enumerate() {
+            if position == left_len && growers == 0 {
+                ui.add_space((free - gap).max(0.0));
+            }
+            let rect = if grow.contains(e) {
+                let size = egui::vec2(share.max(20.0), 0.0);
+                ui.allocate_ui_with_layout(
+                    size,
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(size.x);
+                        element(ui, item, *e);
+                    },
+                )
+                .response
+                .rect
+            } else {
+                ui.scope(|ui| element(ui, item, *e)).response.rect
+            };
+            let measured = if grow.contains(e) { 0.0 } else { rect.width() };
+            let known = ctx.data(|d| d.get_temp::<f32>(id(*e))).is_some();
+            if !known || (measured - width(*e)).abs() > 0.5 {
+                ctx.data_mut(|d| d.insert_temp(id(*e), measured));
+                ctx.request_repaint();
+            }
+        }
+    });
+}
+/// GitHub-style check mark for passing checks.
+fn check_mark(ui: &mut egui::Ui, color: Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+    let c = rect.center();
+    let stroke = Stroke::new(2.0_f32, color);
+    let points = vec![
+        c + Vec2::new(-5.0, 0.5),
+        c + Vec2::new(-1.5, 4.0),
+        c + Vec2::new(5.0, -3.5),
+    ];
+    ui.painter().add(egui::Shape::line(points, stroke));
+    response
+}
+/// Small rotating arc: checks are still running.
+fn working(ui: &mut egui::Ui, color: Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+    let t = ui.input(|i| i.time) as f32;
+    let start = t * std::f32::consts::TAU * 0.8;
+    let points: Vec<egui::Pos2> = (0..=24)
+        .map(|i| {
+            let a = start + i as f32 / 24.0 * std::f32::consts::TAU * 0.7;
+            rect.center() + 5.0 * Vec2::angled(a)
+        })
+        .collect();
+    let painter = ui.painter();
+    painter.circle_stroke(
+        rect.center(),
+        5.0,
+        Stroke::new(1.5_f32, color.gamma_multiply(0.2)),
+    );
+    painter.add(egui::Shape::line(points, Stroke::new(1.5_f32, color)));
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(30));
+    response
+}
+/// Whether an element renders anything for this item.
+pub fn visible(item: &Item, e: Element) -> bool {
+    let ci = || {
+        item.data["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    match e {
+        Element::Review => matches!(
+            item.text("reviewDecision"),
+            "APPROVED" | "CHANGES_REQUESTED"
+        ),
+        Element::Ci => matches!(
+            ci().as_str(),
+            "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED"
+        ),
+        Element::Conflict => item.text("mergeable") == "CONFLICTING",
+        Element::Queued => !item.data["mergeQueueEntry"].is_null(),
+        Element::AutoMerge => !item.data["autoMergeRequest"].is_null(),
+        Element::Draft => item.data["isDraft"] == true,
+        _ => true,
+    }
+}
+/// Render one card element; conditional elements may render nothing.
+pub fn element(ui: &mut egui::Ui, item: &Item, e: Element) {
+    let small = |text: String, color: Color32| RichText::new(text).size(12.0).color(color);
+    match e {
+        Element::Repo => {
+            ui.horizontal(|ui| {
+                dot(ui, GREEN);
+                ui.add(egui::Label::new(small(item.repo().into(), muted(ui))).truncate());
+            });
+        }
+        Element::Number => {
+            ui.label(small(format!("#{}", item.data["number"]), tertiary(ui)));
+        }
+        Element::Author => {
+            let login = item.data["author"]["login"].as_str().unwrap_or("unknown");
+            ui.add(egui::Label::new(small(format!("@{login}"), tertiary(ui))).truncate());
+        }
+        Element::Title => {
+            let font = egui::FontId::new(14.0, egui::FontFamily::Name("Inter Semibold".into()));
+            ui.add(egui::Label::new(RichText::new(item.title()).font(font)).wrap());
+        }
+        Element::Branch => {
+            let text = RichText::new(item.text("headRefName"))
+                .monospace()
+                .size(12.0);
+            ui.add(egui::Label::new(text.color(muted(ui))).truncate());
+        }
+        Element::Diff => {
+            ui.horizontal(|ui| {
+                ui.label(small(
+                    format!("+{}", item.data["additions"]),
+                    tone(ui, GREEN),
+                ));
+                ui.label(small("/".into(), tertiary(ui)));
+                ui.label(small(format!("−{}", item.data["deletions"]), tone(ui, RED)));
+            });
+        }
+        Element::Comments => {
+            let comments = item.data["comments"]["totalCount"].as_u64().unwrap_or(0);
+            ui.label(small(format!("▢  {comments}"), muted(ui)));
+        }
+        Element::Review => match item.text("reviewDecision") {
+            "APPROVED" => pill(ui, "✓ Approved", GREEN),
+            "CHANGES_REQUESTED" => pill(ui, "Changes requested", RED),
+            _ => {}
+        },
+        Element::Ci => {
+            let rollup = &item.data["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
+            match rollup["state"].as_str().unwrap_or("") {
+                "SUCCESS" => {
+                    check_mark(ui, tone(ui, GREEN)).on_hover_text("Checks passing");
+                }
+                "FAILURE" | "ERROR" => pill(ui, "× checks failing", RED),
+                "PENDING" | "EXPECTED" => {
+                    working(ui, tone(ui, AMBER)).on_hover_text("Checks running");
+                }
+                _ => {}
+            }
+        }
+        Element::Conflict => {
+            if item.text("mergeable") == "CONFLICTING" {
+                pill(ui, "△ conflict", RED);
+            }
+        }
+        Element::Queued => {
+            if !item.data["mergeQueueEntry"].is_null() {
+                pill(ui, "queued", AMBER);
+            }
+        }
+        Element::AutoMerge => {
+            if !item.data["autoMergeRequest"].is_null() {
+                pill(ui, "auto-merge", GREEN);
+            }
+        }
+        Element::Draft => {
+            if item.data["isDraft"] == true {
+                pill(ui, "draft", muted(ui));
+            }
+        }
+        Element::Updated => {
+            let text = RichText::new(format!("updated {}", age(item.text("updatedAt"))));
+            ui.label(text.size(10.0).color(tertiary(ui)))
+                .on_hover_text(item.text("updatedAt"));
+        }
+    }
+}
+pub fn card(ui: &mut egui::Ui, item: &Item, focused: bool) -> egui::Response {
+    card_with(ui, item, focused, layout::current())
+}
+pub fn card_with(
+    ui: &mut egui::Ui,
+    item: &Item,
+    focused: bool,
+    layout: &layout::Layout,
+) -> egui::Response {
+    // Every card has the same 1px border, so focus never changes layout;
+    // the focus ring is painted on top afterwards.
+    let border = Stroke::new(
+        1.0_f32,
+        if ui.visuals().dark_mode {
+            Color32::from_gray(36)
+        } else {
+            Color32::from_gray(230)
+        },
+    );
     let fill = if ui.visuals().dark_mode {
         Color32::from_gray(23)
     } else {
         Color32::WHITE
     };
     let available = ui.available_width() - 3.0;
-    let frame=egui::Frame::new().fill(fill).stroke(border).corner_radius(5).inner_margin(egui::Margin::symmetric(16,14)).show(ui,|ui|{
-        ui.set_width((available-34.0).max(0.0));
-        ui.horizontal_top(|ui|{
-            pr_icon(ui, item);
-            ui.add_space(8.0);
-            ui.vertical(|ui|{
-                ui.set_width((available-76.0).max(80.0));
-                ui.set_max_width((available-76.0).max(80.0));
-                ui.horizontal(|ui|{
-                    dot(ui,GREEN);
-                    ui.add(egui::Label::new(RichText::new(item.repo()).size(12.0).color(muted(ui))).truncate());
-                    ui.label(RichText::new(format!("#{}",item.data["number"])).size(12.0).color(tertiary(ui)));
-                    ui.add(egui::Label::new(RichText::new(format!("@{}",item.data["author"]["login"].as_str().unwrap_or("unknown"))).size(12.0).color(tertiary(ui))).truncate());
+    let frame = egui::Frame::new()
+        .fill(fill)
+        .stroke(border)
+        .corner_radius(5)
+        .inner_margin(egui::Margin::symmetric(16, 14))
+        .show(ui, |ui| {
+            ui.set_width((available - 34.0).max(0.0));
+            ui.horizontal_top(|ui| {
+                // Icon column: reserved now, painted once the content height is known,
+                // so the glyph is vertically centered in the whole card.
+                let (column, _) =
+                    ui.allocate_exact_size(Vec2::new(18.0, 0.0), egui::Sense::hover());
+                ui.add_space(8.0);
+                let content = ui.vertical(|ui| {
+                    let inner = ui.available_width().max(80.0);
+                    ui.set_width(inner);
+                    ui.set_max_width(inner);
+                    for (index, row) in layout.rows.iter().enumerate() {
+                        let mut all = row.left.iter().chain(&row.right);
+                        // A row whose elements all render nothing takes no space.
+                        if !all.clone().any(|e| visible(item, *e)) {
+                            continue;
+                        }
+                        if all.any(|e| is_pill(*e)) && index > 0 {
+                            ui.add_space(3.0);
+                        }
+                        if row.right.is_empty()
+                            && let [single] = row.left.as_slice()
+                        {
+                            element(ui, item, *single);
+                            continue;
+                        }
+                        flex_row(ui, item, row, index, &layout.grow);
+                    }
                 });
-                ui.add(egui::Label::new(RichText::new(item.title()).font(egui::FontId::new(14.0,egui::FontFamily::Name("Inter Semibold".into())))).wrap());
-                ui.add(egui::Label::new(RichText::new(item.text("headRefName").to_string()).monospace().size(12.0).color(muted(ui))).truncate());
-                ui.horizontal(|ui|{
-                    ui.label(RichText::new(format!("+{}",item.data["additions"])).size(12.0).color(tone(ui,GREEN)));
-                    ui.label(RichText::new("/").size(12.0).color(tertiary(ui)));
-                    ui.label(RichText::new(format!("−{}",item.data["deletions"])).size(12.0).color(tone(ui,RED)));
-                    ui.add_space(8.0);
-                    let comments=item.data["comments"]["totalCount"].as_u64().unwrap_or(0);
-                    ui.label(RichText::new(format!("▢  {comments}")).size(12.0).color(muted(ui)));
-                    let decision=item.text("reviewDecision");
-                    if decision=="APPROVED"{pill(ui,"✓ Approved",GREEN);}else if decision=="CHANGES_REQUESTED"{pill(ui,"Changes requested",RED);}
-                });
-                ui.add_space(5.0);
-                ui.horizontal_wrapped(|ui|{
-                    let ci=item.data["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str().unwrap_or("");
-                    match ci {"SUCCESS"=>pill(ui,"✓ passing",GREEN),"FAILURE"|"ERROR"=>pill(ui,"× failing",RED),"PENDING"|"EXPECTED"=>pill(ui,"• running checks",AMBER),_=>{}}
-                    if item.text("mergeable")=="CONFLICTING"{pill(ui,"△ conflict",RED);}
-                    if !item.data["mergeQueueEntry"].is_null(){pill(ui,"queued",AMBER);}
-                    if !item.data["autoMergeRequest"].is_null(){pill(ui,"auto-merge",GREEN);}
-                    if item.data["isDraft"]==true{pill(ui,"draft",muted(ui));}
-                });
-                ui.horizontal(|ui|{ui.label(RichText::new(format!("updated {}",age(item.text("updatedAt")))).size(10.0).color(tertiary(ui))).on_hover_text(item.text("updatedAt"));});
+                let rect =
+                    egui::Rect::from_x_y_ranges(column.x_range(), content.response.rect.y_range());
+                pr_icon(ui, item, rect);
             });
         });
-    });
     let response = ui.interact(
         frame.response.rect,
         ui.id().with(item.key()),
         egui::Sense::click(),
     );
-    if response.hovered() && !focused {
+    if focused {
+        ui.painter().rect_stroke(
+            response.rect,
+            5,
+            Stroke::new(2.5_f32, BLUE),
+            egui::StrokeKind::Inside,
+        );
+    } else if response.hovered() {
         ui.painter().rect_stroke(
             response.rect,
             5,
@@ -279,28 +523,33 @@ mod tests {
             theme(&context, light);
             for width in [300.0, 580.0] {
                 let mut bounds = egui::Rect::NOTHING;
-                let _ = context.run(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            Vec2::new(1600.0, 1000.0),
-                        )),
-                        ..Default::default()
-                    },
-                    |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
-                            let rect = egui::Rect::from_min_size(
-                                ui.max_rect().min,
-                                Vec2::new(width, 900.0),
-                            );
-                            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-                                bounds = card(ui, &item, false).rect;
+                // Several passes: flex rows use widths measured in earlier frames.
+                for _ in 0..3 {
+                    let _ = context.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                Vec2::new(1600.0, 1000.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                let rect = egui::Rect::from_min_size(
+                                    ui.max_rect().min,
+                                    Vec2::new(width, 900.0),
+                                );
+                                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                                    let card = card(ui, &item, false).rect;
+                                    // Content (not just the frame) must stay inside the column.
+                                    bounds = card.union(ui.min_rect());
+                                });
                             });
-                        });
-                    },
-                );
+                        },
+                    );
+                }
                 assert!(
-                    bounds.height() > 100.0 && bounds.height() < 260.0,
+                    bounds.height() > 60.0 && bounds.height() < 260.0,
                     "Unexpected card height: {bounds:?}"
                 );
                 assert!(

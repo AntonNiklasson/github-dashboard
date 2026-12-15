@@ -1,4 +1,10 @@
 mod engine;
+mod layout;
+#[cfg(target_os = "macos")]
+mod menu;
+#[cfg(debug_assertions)]
+mod palette;
+mod playground;
 mod ui;
 use eframe::egui::{self, Color32, RichText};
 use engine::{Board, Engine, Item};
@@ -96,10 +102,8 @@ fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, demo: bool) {
 #[serde(default)]
 struct Settings {
     instance: String,
-    filter: String,
     sort: usize,
     light: bool,
-    zoom: f32,
 }
 struct Dashboard {
     board: Board,
@@ -118,6 +122,12 @@ struct Dashboard {
     file: String,
     line: u32,
     left: bool,
+    /// Pending Tab press (true = forward), captured before egui's focus handling.
+    pending_tab: Option<bool>,
+    /// Item whose action menu (".") is open.
+    actions: Option<Item>,
+    #[cfg(debug_assertions)]
+    palette: Option<palette::Palette>,
 }
 impl Dashboard {
     fn send(&mut self, command: Command) {
@@ -136,7 +146,6 @@ impl Dashboard {
         self.selected = Some(item);
     }
     fn visible(&self, kind: usize) -> Vec<Item> {
-        let filter = self.settings.filter.to_lowercase();
         let mut items: Vec<_> = self
             .board
             .items
@@ -144,9 +153,6 @@ impl Dashboard {
             .filter(|i| {
                 i.kind == kind
                     && (self.settings.instance.is_empty() || i.instance == self.settings.instance)
-                    && format!("{} {} {}", i.title(), i.repo(), i.label)
-                        .to_lowercase()
-                        .contains(&filter)
             })
             .cloned()
             .collect();
@@ -177,6 +183,14 @@ impl Dashboard {
     fn keys(&mut self, ctx: &egui::Context) {
         if ctx.wants_keyboard_input() || self.confirm.is_some() {
             return;
+        }
+        if self.actions.is_some() {
+            self.action_menu_keys(ctx);
+            return;
+        }
+        // Tab presses are taken out of the input in `raw_input_hook`.
+        if let Some(forward) = self.pending_tab.take() {
+            self.cycle_instance(forward);
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.selected = None;
@@ -212,6 +226,14 @@ impl Dashboard {
             && let Some(item) = self.selected.as_ref().or_else(|| items.get(self.focus.1))
         {
             ctx.open_url(egui::OpenUrl::new_tab(item.url()));
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Period))
+            && let Some(item) = self
+                .selected
+                .clone()
+                .or_else(|| items.get(self.focus.1).cloned())
+        {
+            self.actions = Some(item);
         }
         if ctx.input(|i| i.key_pressed(egui::Key::T)) {
             self.settings.light = !self.settings.light;
@@ -261,6 +283,47 @@ impl Dashboard {
             self.selected = None;
         }
     }
+}
+/// One pulsing dot for all instances; hover lists per-instance sync state.
+fn sync_indicator(ui: &mut egui::Ui, health: &[engine::Health]) {
+    if health.is_empty() {
+        return;
+    }
+    let ok = health.iter().all(|h| h.message == "Up to date");
+    let color = if ok { ui::GREEN } else { ui::AMBER };
+    let t = ui.input(|i| i.time);
+    let alpha = 0.45 + 0.55 * (0.5 + 0.5 * (t * std::f64::consts::TAU / 2.0).sin()) as f32;
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.circle_filled(rect.center(), 6.5, color.gamma_multiply(0.25 * alpha));
+    painter.circle_filled(rect.center(), 4.0, color.gamma_multiply(alpha));
+    ui.ctx().request_repaint_after(Duration::from_millis(50));
+    response.on_hover_ui(|ui| {
+        for (index, h) in health.iter().enumerate() {
+            if index > 0 {
+                ui.separator();
+            }
+            ui.horizontal(|ui| {
+                ui::dot(
+                    ui,
+                    if h.message == "Up to date" {
+                        ui::GREEN
+                    } else {
+                        ui::AMBER
+                    },
+                );
+                ui.strong(&h.label);
+            });
+            ui.label(&h.message);
+            ui.label(format!(
+                "Last updated {}s ago",
+                engine::now().saturating_sub(h.updated)
+            ));
+            if let Some(remaining) = h.remaining {
+                ui.label(format!("{remaining} API points remaining"));
+            }
+        }
+    });
 }
 fn status(ui: &mut egui::Ui, item: &Item) {
     let p = &item.data;
@@ -318,7 +381,221 @@ fn status(ui: &mut egui::Ui, item: &Item) {
         }
     });
 }
+/// One entry in the "." action menu.
+struct MenuAction {
+    key: egui::Key,
+    label: String,
+    run: MenuRun,
+}
+enum MenuRun {
+    Open(String),
+    Confirm(&'static str),
+}
+
+/// Actions for an item, mirroring the web client's action menu.
+fn menu_actions(item: &Item) -> Vec<MenuAction> {
+    let url = item.url();
+    let mut actions = vec![MenuAction {
+        key: egui::Key::O,
+        label: "Open in browser".into(),
+        run: MenuRun::Open(url.clone()),
+    }];
+    if item.kind == 2 {
+        return actions;
+    }
+    if let Some((repo_url, _)) = url.split_once("/pull/") {
+        actions.push(MenuAction {
+            key: egui::Key::R,
+            label: "Open repo".into(),
+            run: MenuRun::Open(repo_url.into()),
+        });
+        if let Some(login) = item.data["author"]["login"].as_str() {
+            actions.push(MenuAction {
+                key: egui::Key::F,
+                label: format!("View {login}'s PRs"),
+                run: MenuRun::Open(format!(
+                    "{repo_url}/pulls?q=is%3Apr+is%3Aopen+author%3A{login}"
+                )),
+            });
+        }
+    }
+    let auto = !item.data["autoMergeRequest"].is_null();
+    let draft = item.data["isDraft"] == true;
+    // GitHub rejects enabling auto-merge on draft PRs.
+    if auto || !draft {
+        actions.push(MenuAction {
+            key: egui::Key::M,
+            label: if auto {
+                "Disable auto-merge"
+            } else {
+                "Enable auto-merge"
+            }
+            .into(),
+            run: MenuRun::Confirm("auto"),
+        });
+    }
+    actions.push(MenuAction {
+        key: egui::Key::D,
+        label: if draft {
+            "Mark ready for review"
+        } else {
+            "Convert to draft"
+        }
+        .into(),
+        run: MenuRun::Confirm("draft"),
+    });
+    actions.push(MenuAction {
+        key: egui::Key::A,
+        label: "Approve".into(),
+        run: MenuRun::Confirm("approve"),
+    });
+    actions
+}
+
+impl Dashboard {
+    /// Tab / Shift+Tab: cycle All → each instance, like the header tabs.
+    fn cycle_instance(&mut self, forward: bool) {
+        let hosts: std::collections::BTreeSet<String> = self
+            .board
+            .items
+            .iter()
+            .map(|i| i.instance.clone())
+            .collect();
+        let tabs: Vec<String> = std::iter::once(String::new()).chain(hosts).collect();
+        let current = tabs
+            .iter()
+            .position(|t| *t == self.settings.instance)
+            .unwrap_or(0);
+        let next = if forward {
+            (current + 1) % tabs.len()
+        } else {
+            (current + tabs.len() - 1) % tabs.len()
+        };
+        self.settings.instance = tabs[next].clone();
+        self.focus.1 = 0;
+    }
+
+    fn action_menu_keys(&mut self, ctx: &egui::Context) {
+        let Some(item) = self.actions.clone() else {
+            return;
+        };
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Period)) {
+            self.actions = None;
+            return;
+        }
+        for action in menu_actions(&item) {
+            if ctx.input(|i| i.key_pressed(action.key)) {
+                self.run_menu(ctx, &item, action.run);
+                return;
+            }
+        }
+    }
+
+    fn run_menu(&mut self, ctx: &egui::Context, item: &Item, run: MenuRun) {
+        self.actions = None;
+        match run {
+            MenuRun::Open(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            MenuRun::Confirm(action) => self.confirm = Some((item.clone(), action.into())),
+        }
+    }
+
+    fn action_menu(&mut self, ctx: &egui::Context) {
+        let Some(item) = self.actions.clone() else {
+            return;
+        };
+        let mut chosen = None;
+        egui::Window::new("action-menu")
+            .title_bar(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .fixed_size(egui::vec2(300.0, 0.0))
+            .show(ctx, |ui| {
+                ui.add(egui::Label::new(RichText::new(item.title()).strong()).truncate());
+                ui.separator();
+                for action in menu_actions(&item) {
+                    let row = ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(action.key.name().to_lowercase())
+                                .monospace()
+                                .color(ui::muted(ui)),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(&action.label);
+                    });
+                    let response = ui.interact(
+                        row.response.rect,
+                        ui.id().with(action.key.name()),
+                        egui::Sense::click(),
+                    );
+                    if response.clicked() {
+                        chosen = Some(action.run);
+                    }
+                }
+                ui.separator();
+                ui.label(RichText::new("esc to close").small().color(ui::muted(ui)));
+            });
+        if let Some(run) = chosen {
+            self.run_menu(ctx, &item, run);
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Dashboard {
+    fn palette(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
+            self.palette = match self.palette {
+                Some(_) => None,
+                None => Some(palette::Palette::default()),
+            };
+        }
+        let Some(state) = self.palette.as_mut() else {
+            return;
+        };
+        let Some(outcome) = palette::show(ctx, state) else {
+            return;
+        };
+        self.palette = None;
+        match outcome {
+            Some(palette::Action::Playground) => {
+                if let Err(error) = palette::spawn_playground() {
+                    self.message = format!("Cannot open playground: {error}");
+                }
+            }
+            Some(palette::Action::Refresh) => self.send(Command::Refresh),
+            Some(palette::Action::ToggleTheme) => self.settings.light = !self.settings.light,
+            #[cfg(target_os = "macos")]
+            Some(palette::Action::OpenConfig) => {
+                if let Err(error) = menu::open_config() {
+                    self.message = error;
+                }
+            }
+            None => {}
+        }
+    }
+}
 impl eframe::App for Dashboard {
+    /// egui moves widget focus on Tab before `update` runs. Remove Tab here so
+    /// it only switches instances, unless a text field is being edited.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        raw_input.events.retain(|event| match event {
+            egui::Event::Key {
+                key: egui::Key::Tab,
+                pressed,
+                modifiers,
+                ..
+            } => {
+                if *pressed {
+                    self.pending_tab = Some(!modifiers.shift);
+                }
+                false
+            }
+            _ => true,
+        });
+    }
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "settings", &self.settings);
     }
@@ -348,7 +625,11 @@ impl eframe::App for Dashboard {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        menu::poll(|message| self.message = message);
         ui::theme(ctx, self.settings.light);
+        #[cfg(debug_assertions)]
+        self.palette(ctx);
         self.keys(ctx);
         egui::TopBottomPanel::top("header")
             .frame(
@@ -393,26 +674,6 @@ impl eframe::App for Dashboard {
                             });
                         });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("⚙", |ui| {
-                            ui.set_min_width(240.0);
-                            ui.label(RichText::new("Dashboard settings").strong());
-                            ui.separator();
-                            ui.checkbox(&mut self.settings.light, "Light theme");
-                            ui.label("Display scale");
-                            if ui
-                                .add(egui::Slider::new(&mut self.settings.zoom, 0.8..=1.8))
-                                .changed()
-                            {
-                                ctx.set_zoom_factor(self.settings.zoom);
-                            }
-                            ui.label("Filter by title or repository");
-                            ui.text_edit_singleline(&mut self.settings.filter);
-                            ui.separator();
-                            if ui.button("Keyboard shortcuts · F1").clicked() {
-                                self.help = true;
-                                ui.close_menu();
-                            }
-                        });
                         if ui
                             .add_enabled(!self.busy, egui::Button::new("↻"))
                             .on_hover_text("Refresh · R")
@@ -423,38 +684,7 @@ impl eframe::App for Dashboard {
                         if self.busy {
                             ui.spinner();
                         }
-                        for health in &self.board.health {
-                            let color = if health.message == "Up to date" {
-                                ui::GREEN
-                            } else {
-                                ui::AMBER
-                            };
-                            let response = ui
-                                .horizontal(|ui| {
-                                    ui::dot(ui, color);
-                                    ui.label(
-                                        RichText::new(if health.message == "Up to date" {
-                                            "Synced"
-                                        } else {
-                                            "Sync status"
-                                        })
-                                        .size(11.0)
-                                        .color(ui::muted(ui)),
-                                    );
-                                })
-                                .response;
-                            response.on_hover_ui(|ui| {
-                                ui.strong(&health.label);
-                                ui.label(&health.message);
-                                ui.label(format!(
-                                    "Last updated {} seconds ago",
-                                    engine::now().saturating_sub(health.updated)
-                                ));
-                                if let Some(remaining) = health.remaining {
-                                    ui.label(format!("{remaining} API points remaining"));
-                                }
-                            });
-                        }
+                        sync_indicator(ui, &self.board.health);
                     });
                 });
             });
@@ -555,6 +785,9 @@ impl eframe::App for Dashboard {
                             .id_salt(kind)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
+                                // Keep cards clear of the floating scrollbar.
+                                let width = ui.available_width() - 12.0;
+                                ui.set_max_width(width);
                                 if items.is_empty() {
                                     ui.add_space(48.0);
                                     ui.vertical_centered(|ui| {
@@ -604,6 +837,7 @@ impl eframe::App for Dashboard {
             })
             .unwrap_or_else(|| "GitHub Dashboard".into());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        self.action_menu(ctx);
         if let Some((item, action)) = self.confirm.clone() {
             egui::Window::new("Confirm GitHub action")
                 .collapsible(false)
@@ -622,7 +856,7 @@ impl eframe::App for Dashboard {
                 });
         }
         if self.help {
-            egui::Window::new("Keyboard shortcuts").open(&mut self.help).show(ctx,|ui|{ui.label("J / K or ↓ / ↑: move selection\nEnter: inspect selected item\nO: open in browser\nR: refresh\nEscape: close details\n1 / 2 / 3: overview / comments / files\nT: toggle theme\nF1: shortcuts\n\nRefreshes every 60 seconds. Cached data stays visible offline.\nWindow position and size are restored for your second monitor.");});
+            egui::Window::new("Keyboard shortcuts").open(&mut self.help).show(ctx,|ui|{ui.label("J / K or ↓ / ↑: move selection\nEnter: inspect selected item\nTab / Shift+Tab: switch instance\nO: open in browser\n.: action menu\nR: refresh\nEscape: close details\n1 / 2 / 3: overview / comments / files\nT: toggle theme\nF1: shortcuts\n\nRefreshes every 60 seconds. Cached data stays visible offline.\nWindow position and size are restored for your second monitor.");});
         }
         ctx.request_repaint_after(Duration::from_millis(250));
     }
@@ -688,6 +922,23 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    if std::env::args().any(|a| a == "--playground") {
+        return eframe::run_native(
+            "PR card playground",
+            eframe::NativeOptions {
+                persist_window: false,
+                viewport: egui::ViewportBuilder::default()
+                    .with_inner_size([1100.0, 700.0])
+                    .with_active(true),
+                ..Default::default()
+            },
+            Box::new(|cc| {
+                ui::fonts(&cc.egui_ctx);
+                Ok(Box::<playground::Playground>::default())
+            }),
+        );
+    }
+
     let demo = std::env::args().any(|a| a == "--demo");
     let (tx, commands) = mpsc::channel();
     let (events, rx) = mpsc::channel();
@@ -703,14 +954,12 @@ fn main() -> eframe::Result {
         },
         Box::new(move |cc| {
             ui::fonts(&cc.egui_ctx);
-            let mut settings: Settings = cc
+            let settings: Settings = cc
                 .storage
                 .and_then(|s| eframe::get_value(s, "settings"))
                 .unwrap_or_default();
-            if settings.zoom == 0.0 {
-                settings.zoom = 1.0;
-            }
-            cc.egui_ctx.set_zoom_factor(settings.zoom);
+            #[cfg(target_os = "macos")]
+            menu::install();
             Ok(Box::new(Dashboard {
                 board: Board::default(),
                 rx,
@@ -728,6 +977,10 @@ fn main() -> eframe::Result {
                 file: String::new(),
                 line: 1,
                 left: false,
+                actions: None,
+                pending_tab: None,
+                #[cfg(debug_assertions)]
+                palette: None,
             }))
         }),
     )

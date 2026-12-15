@@ -6,6 +6,7 @@
     "dev": "sh packages/native/scripts/run.sh",
     "demo": "sh packages/native/scripts/run.sh --demo",
     "build": "sh packages/native/scripts/package.sh",
+    "playground": "sh packages/native/scripts/run.sh --playground",
     "dev:tauri": "bash packages/tauri/scripts/dev.sh",
     "demo:tauri": "bash packages/tauri/scripts/dev.sh -- --demo",
     "build:tauri": "pnpm --filter tauri-ui tauri build",

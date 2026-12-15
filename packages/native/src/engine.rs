@@ -53,12 +53,15 @@ impl Instance {
         )
     }
 }
-pub fn config() -> Result<Config> {
+pub fn config_path() -> Result<PathBuf> {
     let root = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|p| p.join(".config")))
         .ok_or("No home directory")?;
-    let text = std::fs::read_to_string(root.join("github-dashboard/config.yml"))
+    Ok(root.join("github-dashboard/config.yml"))
+}
+pub fn config() -> Result<Config> {
+    let text = std::fs::read_to_string(config_path()?)
         .map_err(|_| "Cannot read ~/.config/github-dashboard/config.yml")?;
     let config: Config = serde_yaml::from_str(&text)
         .map_err(|_| "Invalid configuration YAML (source hidden to protect credentials)")?;

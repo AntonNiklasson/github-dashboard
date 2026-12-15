@@ -1,0 +1,9 @@
+{
+  "rows": [
+    { "left": ["number", "author"], "right": ["repo"] },
+    { "left": ["title"], "right": [] },
+    { "left": [], "right": [] },
+    { "left": ["conflict", "ci", "diff"], "right": ["auto_merge", "review"] }
+  ],
+  "grow": []
+}
