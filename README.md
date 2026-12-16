@@ -13,6 +13,19 @@ pnpm build       # release executable; macOS also produces a .app and zip
 pnpm playground  # PR card layout playground
 ```
 
+### Build and install it yourself
+
+There are no versioned releases yet. Build the app from source:
+
+```sh
+git clone https://github.com/AntonNiklasson/github-dashboard.git
+cd github-dashboard
+pnpm build   # or: sh packages/native/scripts/package.sh (no Node needed)
+cp -R "packages/native/release/GitHub Dashboard.app" /Applications/
+```
+
+The build uses ad-hoc signing for this machine's arch only, so build on the Mac that runs it. To update, pull and run the same commands again. Create the config file (see [Configuration](#configuration)) before first launch, or open it later from the app menu: **Config…** (⌘,).
+
 ## Desktop app (Tauri)
 
 The app is a Tauri 2 project in [`packages/tauri`](packages/tauri/README.md): a Rust sync engine with a SQLite snapshot cache behind the React/Tailwind UI. It focuses on your own open PRs — review requests and notifications are intentionally not fetched.
