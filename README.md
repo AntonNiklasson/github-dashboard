@@ -2,8 +2,6 @@
 
 A keyboard-driven dashboard for your own pull requests across multiple GitHub instances (github.com + GitHub Enterprise), built for a second monitor.
 
-![Dashboard screenshot](./demo.png)
-
 ## Desktop app (Tauri)
 
 The app is a Tauri 2 project in [`packages/tauri`](packages/tauri/README.md): a Rust sync engine with a SQLite snapshot cache behind the React/Tailwind UI. It focuses on your own open PRs — review requests and notifications are intentionally not fetched.
